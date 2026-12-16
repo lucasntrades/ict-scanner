@@ -1,0 +1,105 @@
+"""Backtest the scanner on recent Twelve Data history (runs on GitHub, see backtest.yml).
+
+Fetches up to PAGES x 5000 M5 bars per market, replays every setup the scanner would have
+found, simulates each one (limit fill, stop or target 1, close by 11:30 NY) and prints
+results by grade, model and confluence. No news filter (no news history), no spread or slippage.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+import pandas as pd
+
+from . import config as C, data, ict
+
+
+def history(symbol, pages):
+    frames, end = [], None
+    for _ in range(pages):
+        import urllib.parse
+        q = {"symbol": C.SYMBOLS[symbol]["td"], "interval": "5min", "outputsize": 5000,
+             "timezone": C.TZ, "order": "ASC", "apikey": os.environ["TWELVEDATA_API_KEY"]}
+        if end is not None:
+            q["end_date"] = (end - pd.Timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+        d = data._get(f"{data.TD_URL}?{urllib.parse.urlencode(q)}")
+        time.sleep(8)  # free tier: 8 calls a minute
+        if d.get("status") != "ok":
+            print(f"{symbol}: {d.get('message')}")
+            break
+        df = pd.DataFrame(d["values"])
+        df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("datetime"))).tz_localize(C.TZ, ambiguous="NaT", nonexistent="shift_forward")
+        df = df[df.index.notna()][["open", "high", "low", "close"]].astype(float)
+        frames.append(df)
+        end = df.index.min()
+        if len(df) < 5000:
+            break
+    df = pd.concat(frames).sort_index()
+    return df[~df.index.duplicated()]
+
+
+def stats(rows, label):
+    done = [s for s in rows if s.result in ("win", "loss", "time exit")]
+    if not rows:
+        return f"| {label} | 0 | | | | |"
+    if not done:
+        return f"| {label} | {len(rows)} | 0 | | | |"
+    r = [s.result_r for s in done]
+    wins = sum(1 for s in done if s.result == "win")
+    return f"| {label} | {len(rows)} | {len(done)} | {wins / len(done):.0%} | {sum(r):+.1f} | {sum(r) / len(r):+.2f} |"
+
+
+def main():
+    pages = int(os.environ.get("PAGES", "6"))
+    frames = {s: history(s, pages) for s in C.SYMBOLS}
+    out = []
+    allrows = []
+    for sym, df in frames.items():
+        print(f"{sym}: {len(df)} bars {df.index.min():%Y-%m-%d} to {df.index.max():%Y-%m-%d}", flush=True)
+        ctx = ict.Context(df)
+        p = C.SYMBOLS[sym]["smt"]
+        setups = ict.find_setups(sym, df, partner=frames.get(p) if p else None, ctx=ctx)
+        for s in setups:
+            ict.simulate(ctx, s)
+        allrows += setups
+    hdr = ["| Group | Setups | Filled | Win rate | Total R | R per trade |", "|---|---|---|---|---|---|"]
+    out.append("## By grade\n" + "\n".join(hdr))
+    for g in ("A+", "A", "B", "Risky", "Skip"):
+        out.append(stats([s for s in allrows if s.grade == g], g))
+    out.append(stats([s for s in allrows if s.grade in ("A+", "A")], "A+ and A (alerted)"))
+    out.append("\n## Alerted (A+/A) by market and model\n" + "\n".join(hdr))
+    alerted = [s for s in allrows if s.grade in ("A+", "A")]
+    for sym in C.SYMBOLS:
+        out.append(stats([s for s in alerted if s.symbol == sym], sym))
+    for m in sorted({s.model for s in allrows}):
+        out.append(stats([s for s in alerted if s.model == m], m))
+    for kz in ("London", "NY AM"):
+        out.append(stats([s for s in alerted if s.killzone == kz], kz))
+    out.append("\n## Every setup with all hard rules passed (A+, A, B), by confluence\n" + "\n".join(hdr))
+    passed = [s for s in allrows if s.grade in ("A+", "A", "B")]
+    for cf in sorted({c.split(" (")[0] if c.startswith("entry") else c for s in allrows for c in s.confluences}):
+        out.append(stats([s for s in passed if any(c.startswith(cf) for c in s.confluences)], f"with {cf}"))
+        out.append(stats([s for s in passed if not any(c.startswith(cf) for c in s.confluences)], f"without {cf}"))
+    for n in range(0, 7):
+        out.append(stats([s for s in passed if s.score == n], f"score {n}"))
+    out.append("\n## Rules that knocked setups out (Risky + Skip)\n")
+    rs = pd.Series([r.split(" only")[0].split(":")[0] for s in allrows if s.grade in ("Risky", "Skip") for r in s.reasons])
+    out.append(rs.value_counts().head(10).to_string() if len(rs) else "none")
+    out.append("\n## Alerted setups\n| When (NY) | Market | Side | Model | Grade | R:R | Result | Confluences |\n|---|---|---|---|---|---|---|---|")
+    for s in sorted(alerted, key=lambda s: s.confirmed_at):
+        out.append(f"| {s.confirmed_at:%Y-%m-%d %H:%M} | {s.symbol} | {s.direction} | {s.model} | {s.grade} | {s.rr:.1f} | {s.result} {s.result_r} | {', '.join(s.confluences)} |")
+    text = "\n".join(out)
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write(text + "\n")
+    rows = pd.DataFrame([s.as_dict() for s in allrows])
+    os.makedirs("results", exist_ok=True)
+    rows.to_csv("results/backtest_setups.csv", index=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

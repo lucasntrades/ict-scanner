@@ -40,3 +40,11 @@ NEWS_WINDOW_MIN = 60
 
 # Daily briefing sent once per weekday at/after this NY time
 BRIEFING_AT = "01:30"
+
+# Grading
+RISK_USD = 25.0                  # 0.5% of the $5k account
+MIN_TARGET = {"EURUSD": 0.0010, "GBPUSD": 0.0010, "XAUUSD": 5.0}   # target 1 at least 10 pips / $5 away [guess]
+SCORE_A = 2                      # confluences needed for an A (all hard rules must pass too) [tune]
+SCORE_A_PLUS = 4
+SEND_GRADES = ("A+", "A")        # full alerts
+SEND_RISKY = True                # short warning for setups that look good but break 1-2 rules

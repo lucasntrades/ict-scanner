@@ -111,14 +111,23 @@ def main(now: pd.Timestamp | None = None):
         partner_sym = C.SYMBOLS[sym]["smt"]
         partner = frames.get(partner_sym) if partner_sym else None
         setups = ict.find_setups(sym, df, partner=partner, since=since, ctx=ctx)
-        setup_sweeps = {(s.direction, s.sweep_time) for s in setups if s.valid}
+        setup_sweeps = {(s.direction, s.sweep_time) for s in setups if s.grade in ('A+', 'A', 'Risky')}
         for s in setups:
-            if not s.valid or now - s.confirmed_at > FRESH:
+            if now - s.confirmed_at > FRESH or s.key() in st["sent"]:
                 continue
-            if s.key() in st["sent"]:
-                continue
-            if alerts.send(alerts.setup_message(s, data.news_near(events, sym, now))):
-                st["sent"][s.key()] = now.isoformat()
+            news = data.news_near(events, sym, s.confirmed_at, C.NEWS_WINDOW_MIN)
+            if news and s.grade in ("A+", "A"):
+                s.reasons.append("red-folder news inside the trade window")
+                s.grade, s.valid = "Risky", False
+            if s.grade in C.SEND_GRADES or (C.SEND_RISKY and s.grade == "Risky"):
+                if s.grade == "Risky":
+                    # at most one risky warning per market per killzone
+                    rk = f"riskykz|{sym}|{today}|{s.killzone}"
+                    if rk in st["sent"]:
+                        continue
+                    st["sent"][rk] = now.isoformat()
+                if alerts.send(alerts.setup_message(s, news)):
+                    st["sent"][s.key()] = now.isoformat()
         for w in ict.recent_sweeps(sym, ctx, len(df), bars=4):
             k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
             if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:

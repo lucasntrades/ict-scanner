@@ -19,36 +19,41 @@ def pips(symbol: str, a: float, b: float) -> str:
     return f"{abs(a - b) / C.SYMBOLS[symbol]['pip']:.1f}"
 
 
+GRADE_ICON = {"A+": "🟢🟢 A+", "A": "🟢 A", "B": "🟡 B", "Risky": "⚠️ RISKY", "Skip": "⛔"}
+
+
 def setup_message(s, news: list[dict]) -> str:
+    import pandas as pd
     f = lambda x: fmt(s.symbol, x)
-    side = "SELL (market maker sell model)" if s.direction == "sell" else "BUY (market maker buy model)"
+    side = "SELL" if s.direction == "sell" else "BUY"
+    expiry = s.confirmed_at + pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
     lines = [
-        f"🎯 {s.symbol} {side}",
-        f"{s.killzone} killzone · confirmed {s.confirmed_at:%H:%M} NY",
+        f"{GRADE_ICON[s.grade]} setup · {s.symbol} {side}",
+        f"{s.model} · {s.killzone} · confirmed {s.confirmed_at:%H:%M} NY",
         "",
-        f"Entry: {'sell' if s.direction == 'sell' else 'buy'} limit {f(s.entry)} (FVG {f(s.fvg[0])} to {f(s.fvg[1])})",
-        f"Stop: {f(s.stop)} ({pips(s.symbol, s.entry, s.stop)} pips)",
-        f"Target 1: {f(s.t1)} {s.t1_name or ''} ({s.rr:.1f}R)" if s.rr else "Target 1: -",
+        f"Entry: {side.lower()} limit {f(s.entry)} (FVG {f(s.fvg[0])} to {f(s.fvg[1])})",
+        f"Stop: {f(s.stop)} ({pips(s.symbol, s.entry, s.stop)} pips) · size {s.lots:.2f} lots for $25 risk",
+        f"Target 1: {f(s.t1)} {s.t1_name or ''} ({s.rr:.1f}R)" if s.rr else "Target 1: none",
         f"Target 2: {f(s.t2)} {s.t2_name or ''}",
         f"Second chance (OTE): {f(min(s.ote))} to {f(max(s.ote))}",
-        f"Cancel if not filled by {(s.confirmed_at + __import__('pandas').Timedelta(minutes=C.ENTRY_EXPIRY_MIN)):%H:%M} NY, "
-        f"or a candle closes beyond {f(s.sweep_extreme)}.",
+        f"Cancel if not filled by {expiry:%H:%M} NY, or a candle closes beyond {f(s.sweep_extreme)}.",
         "",
-        f"Why: swept {', '.join(s.swept)} at {s.sweep_time:%H:%M}, at {s.htf_array}; "
-        f"price in {s.premium_discount}; draw on liquidity {s.draw} {f(s.draw_price)}.",
+        f"Why: swept {', '.join(s.swept)} at {s.sweep_time:%H:%M}"
+        + (f", at {s.htf_array}" if s.htf_array else "")
+        + f"; price in {s.premium_discount}; draw {s.draw or 'none'} {f(s.draw_price) if s.draw_price else ''}.",
     ]
-    extras = []
-    if s.smt:
-        extras.append("SMT divergence ✅")
-    elif s.smt is False:
-        extras.append("no SMT")
-    if s.silver_bullet:
-        extras.append("Silver Bullet hour ✅")
-    if extras:
-        lines.append(" · ".join(extras))
+    if s.confluences:
+        lines.append("✅ " + " · ".join(s.confluences))
+    for r in s.reasons:
+        lines.append(f"❌ {r}")
+    for w in s.warnings:
+        lines.append(f"⚠️ {w}")
     for e in news:
-        lines.append(f"⚠️ Red-folder news {e['currency']} {e['title']} at {e['time']:%H:%M} NY. Maven: no trades 2 min either side.")
-    lines.append("Check the chart before you trade. Risk 0.5% ($25).")
+        lines.append(f"📰 Red-folder {e['currency']} {e['title']} at {e['time']:%H:%M} NY. Maven: no trades 2 min either side.")
+    if s.grade == "Risky":
+        lines.append("Looks tradeable but breaks the rules above. Playbook says skip it, or trade it on demo only.")
+    else:
+        lines.append("Check the chart before you trade. Max 2 losses today.")
     return "\n".join(lines)
 
 

@@ -118,11 +118,18 @@ class Setup:
     silver_bullet: bool
     valid: bool
     reasons: list = field(default_factory=list)
+    model: str = "Market maker / 2022 model"
+    grade: str = "B"
+    score: int = 0
+    confluences: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    lots: float = 0.0
     result: str | None = None
     result_r: float | None = None
 
     def key(self) -> str:
-        return f"{self.symbol}|{self.direction}|{self.mss_time.isoformat()}"
+        # one setup per entry gap
+        return f"{self.symbol}|{self.direction}|{self.fvg[0]:.5f}|{self.fvg[1]:.5f}"
 
     def as_dict(self):
         d = asdict(self)
@@ -181,6 +188,13 @@ class Context:
             self.m15_levels.append(Level("15m swing low", self.m15["low"].iloc[i], "SSL", self.m15.index[i + 1] + pd.Timedelta(minutes=15)))
 
         self._day_cache: dict = {}
+
+    def midnight_open(self, ts: pd.Timestamp):
+        m = ts.normalize()
+        p = self.pos(m)
+        if p < len(self.idx) and self.idx[p] <= ts and self.idx[p] - m < pd.Timedelta(minutes=30):
+            return float(self.o[p])
+        return None
 
     def pos(self, ts: pd.Timestamp) -> int:
         return int(self.idx.searchsorted(ts))
@@ -353,6 +367,9 @@ def smt_divergence(df_a: pd.DataFrame, df_b: pd.DataFrame | None, t_sweep: pd.Ti
 
 # ---------------------------------------------------------------- setup finder
 
+SCAN_FROM, SCAN_TO = "01:00", "16:00"   # look for setups London to NY PM; outside killzones = risky
+
+
 def find_setups(symbol: str, df5: pd.DataFrame, daily_ext: pd.DataFrame | None = None,
                 partner: pd.DataFrame | None = None, since: pd.Timestamp | None = None,
                 ctx: Context | None = None) -> list[Setup]:
@@ -363,42 +380,56 @@ def find_setups(symbol: str, df5: pd.DataFrame, daily_ext: pd.DataFrame | None =
     start = 0 if since is None else ctx.pos(since)
     for i in range(max(start, 25), n):
         ts = ctx.idx[i]
-        kz = killzone_of(ts)
-        if kz is None or ts.day_of_week >= 5:
+        if ts.day_of_week >= 5 or not in_window(ts, SCAN_FROM, SCAN_TO):
             continue
         for direction in ("sell", "buy"):
-            s = _try_setup(ctx, symbol, cfg, i, kz, direction, partner)
-            if s and s.key() not in found:
-                found[s.key()] = s
+            for s in (_mmxm(ctx, symbol, cfg, i, direction, partner),
+                      _silver_bullet(ctx, symbol, cfg, i, direction, partner)):
+                if s is None:
+                    continue
+                old = found.get(s.key())
+                if old is None or GRADE_RANK[s.grade] < GRADE_RANK[old.grade]:
+                    found[s.key()] = s
     return sorted(found.values(), key=lambda s: s.confirmed_at)
 
 
-def _try_setup(ctx: Context, symbol, cfg, i, kz, direction, partner):
+def _first_fvg(ctx, sell, a, b):
+    """First FVG of the given direction with candle 3 in [a, b)."""
+    h, l = ctx.h, ctx.l
+    for c3 in range(max(a, 2), min(b, len(h))):
+        c1 = c3 - 2
+        if sell and h[c3] < l[c1]:
+            return (float(h[c3]), float(l[c1]), c3, c1)
+        if not sell and l[c3] > h[c1]:
+            return (float(h[c1]), float(l[c3]), c3, c1)
+    return None
+
+
+def _swept(ctx, i, sell):
+    levels, adr = ctx.live_levels(ctx.idx[i], "BSL" if sell else "SSL")
+    sw = [x for x in levels if (ctx.h[i] > x.price if sell else ctx.l[i] < x.price)]
+    return sw, adr
+
+
+def _closed_back(ctx, i, sell, swept):
+    lvl = max(x.price for x in swept) if sell else min(x.price for x in swept)
+    j_end = min(i + C.SWEEP_CLOSE_BACK_BARS, len(ctx.c))
+    return any((ctx.c[j] < lvl if sell else ctx.c[j] > lvl) for j in range(i, j_end))
+
+
+def _mmxm(ctx: Context, symbol, cfg, i, direction, partner):
+    """Market maker model / ICT 2022 model: sweep -> MSS with displacement -> FVG."""
     sell = direction == "sell"
     h, l, c, o = ctx.h, ctx.l, ctx.c, ctx.o
-    ts = ctx.idx[i]
-    side = "BSL" if sell else "SSL"
-    levels, adr = ctx.live_levels(ts, side)
-    if not adr:
+    swept, adr = _swept(ctx, i, sell)
+    if not swept or not adr or not _closed_back(ctx, i, sell, swept):
         return None
-    swept = [x for x in levels if (h[i] > x.price if sell else l[i] < x.price)]
-    if not swept:
-        return None
-    # close back inside within N bars (judge against the most extreme level swept)
-    lvl = max(x.price for x in swept) if sell else min(x.price for x in swept)
-    j_end = min(i + C.SWEEP_CLOSE_BACK_BARS, len(c))
-    back = [j for j in range(i, j_end) if (c[j] < lvl if sell else c[j] > lvl)]
-    if not back:
-        return None
-
-    # MSS reference: most recent confirmed M5 swing before the sweep bar
     ref_list = ctx.m5_sw_lo if sell else ctx.m5_sw_hi
     refs = [s for s in ref_list if s + 1 <= i - 1]
     if not refs:
         return None
     ref = refs[-1]
     ref_price = l[ref] if sell else h[ref]
-
     k = None
     for m in range(i + 1, min(i + 1 + C.MSS_MAX_BARS, len(c))):
         ext = h[i:m].max() if sell else l[i:m].min()
@@ -409,63 +440,167 @@ def _try_setup(ctx: Context, symbol, cfg, i, kz, direction, partner):
             break
     if k is None:
         return None
-    # displacement in the leg
-    disp = any(
-        (c[m] < o[m] if sell else c[m] > o[m]) and ctx.avg_body[m] > 0 and ctx.body[m] >= C.DISPLACEMENT_MULT * ctx.avg_body[m]
-        for m in range(i, k + 1)
-    )
-    if not disp:
-        return None
-    # first FVG in the leg (candle 1 at or after the sweep bar, candle 3 no later than k+1)
-    fvg = None
-    for c3 in range(i + 2, min(k + 2, len(c))):
-        c1 = c3 - 2
-        if sell and h[c3] < l[c1]:
-            fvg = (float(h[c3]), float(l[c1]), c3)
-            break
-        if not sell and l[c3] > h[c1]:
-            fvg = (float(h[c1]), float(l[c3]), c3)
-            break
+    fvg = _first_fvg(ctx, sell, i + 2, k + 2)
     if fvg is None:
         return None
-    confirm_pos = max(k, fvg[2])
+    return _evaluate(ctx, symbol, cfg, direction, "Market maker / 2022 model", i, swept, adr, k, fvg, ref, partner)
+
+
+def _silver_bullet(ctx: Context, symbol, cfg, i, direction, partner):
+    """Silver Bullet: inside 03-04, 10-11 or 14-15 NY, the first FVG after liquidity was swept
+    (since midnight) on the opposite side. Here i is the FVG's candle 3."""
+    ts = ctx.idx[i]
+    if not any(in_window(ts, a, b) for a, b in C.SILVER_BULLET):
+        return None
+    sell = direction == "sell"
+    fvg = _first_fvg(ctx, sell, i, i + 1)
+    if fvg is None:
+        return None
+    # FVG must be the first of its direction since the window opened
+    win_start = next(ts.normalize() + pd.Timedelta(hours=_t(a).hour, minutes=_t(a).minute)
+                     for a, b in C.SILVER_BULLET if in_window(ts, a, b))
+    if _first_fvg(ctx, sell, ctx.pos(win_start) + 2, i) is not None:
+        return None
+    # find the sweep: the most recent bar since midnight that took liquidity on the other side
+    midnight = ts.normalize()
+    for j in range(i - 1, max(ctx.pos(midnight), 25) - 1, -1):
+        swept, adr = _swept(ctx, j, sell)
+        if swept and adr and _closed_back(ctx, j, sell, swept):
+            # the sweep extreme must still hold (no close beyond it since)
+            ext = ctx.h[j:i + 1].max() if sell else ctx.l[j:i + 1].min()
+            if (ctx.c[j:i + 1].max() > ext) if sell else (ctx.c[j:i + 1].min() < ext):
+                return None
+            refs = [s for s in (ctx.m5_sw_lo if sell else ctx.m5_sw_hi) if s + 1 <= j - 1]
+            return _evaluate(ctx, symbol, cfg, direction, "Silver Bullet", j, swept, adr, None, fvg,
+                             refs[-1] if refs else None, partner)
+    return None
+
+
+STRONG_LEVELS = ("previous week", "IPDA", "daily swing", "daily", "4H")
+GRADE_RANK = {"A+": 0, "A": 1, "B": 2, "Risky": 3, "Skip": 4}
+
+
+def lot_size(symbol, entry, stop, risk_usd=C.RISK_USD):
+    dist = abs(entry - stop)
+    if symbol == "XAUUSD":
+        per_lot = dist * 100           # 100 oz per lot
+    else:
+        per_lot = dist / 0.0001 * 10   # $10 per pip per lot (USD-quoted pairs)
+    return risk_usd / per_lot if per_lot > 0 else 0.0
+
+
+def _evaluate(ctx, symbol, cfg, direction, model, i, swept, adr, k, fvg, ref, partner):
+    sell = direction == "sell"
+    h, l, c, o = ctx.h, ctx.l, ctx.c, ctx.o
+    ts = ctx.idx[i]
+    confirm_pos = fvg[2] if k is None else max(k, fvg[2])
     confirmed_at = ctx.idx[confirm_pos] + M5
     extreme = float(h[i:confirm_pos + 1].max() if sell else l[i:confirm_pos + 1].min())
-    mss_low = float(l[i:k + 1].min() if sell else h[i:k + 1].max())
-
+    leg_end = float(l[i:confirm_pos + 1].min() if sell else h[i:confirm_pos + 1].max())
     entry = fvg[1] if sell else fvg[0]
     stop = extreme + cfg["buffer"] if sell else extreme - cfg["buffer"]
     risk = (stop - entry) if sell else (entry - stop)
     if risk <= 0:
         return None
-    leg = extreme - mss_low if sell else mss_low - extreme
-    ote = ((mss_low + 0.62 * leg, mss_low + 0.79 * leg) if sell else (mss_low - 0.79 * leg, mss_low - 0.62 * leg))
+    leg = abs(extreme - leg_end)
+    ote = ((leg_end + 0.62 * leg, leg_end + 0.79 * leg) if sell else (leg_end - 0.79 * leg, leg_end - 0.62 * leg))
 
-    # targets: opposite-side liquidity below entry (sell) / above (buy)
     tgts, _ = ctx.live_levels(confirmed_at, "SSL" if sell else "BSL")
-    tgts = sorted({(x.price, x.name) for x in tgts if (x.price < entry if sell else x.price > entry)},
-                  reverse=sell)
-    t1 = tgts[0] if tgts else (None, None)
-    t2 = tgts[1] if len(tgts) > 1 else (None, None)
+    tgts = sorted({(x.price, x.name) for x in tgts if (x.price < entry if sell else x.price > entry)}, reverse=sell)
+    min_dist = C.MIN_TARGET[symbol]
+    # target 1: nearest liquidity at least the minimum distance away
+    far = [t for t in tgts if abs(entry - t[0]) >= min_dist]
+    t1 = far[0] if far else (None, None)
+    t2 = far[1] if len(far) > 1 else (None, None)
     rr = abs(entry - t1[0]) / risk if t1[0] is not None else None
 
-    ok, info, reasons = bias_check(ctx, ts, direction, extreme, float(c[i]), swept)
-    if rr is None or rr < C.MIN_RR:
-        reasons.append(f"target 1 is only {rr:.1f}R (need {C.MIN_RR:g}R)" if rr else "no target found")
+    ok, info, bias_fails = bias_check(ctx, ts, direction, extreme, float(c[i]), swept)
     if info["draw_price"] is not None and t2[0] is None:
         t2 = (info["draw_price"], info["draw"])
 
-    sb = any(in_window(ts, a, b) for a, b in C.SILVER_BULLET)
+    kz = killzone_of(ts) or killzone_of(ctx.idx[fvg[2]])
+    fails, warns, conf = list(bias_fails), [], []
+
+    # ---- hard requirements (any failure -> not A-grade)
+    if kz is None:
+        fails.append("outside your London / NY AM killzones")
+    if rr is None:
+        fails.append("no liquidity target far enough away")
+    elif rr < C.MIN_RR:
+        fails.append(f"target 1 only {rr:.1f}R (need {C.MIN_RR:g}R)")
+    lots = lot_size(symbol, entry, stop)
+    if lots < 0.01:
+        fails.append(f"stop too wide: $25 risk is under the 0.01 lot minimum")
+    disp_bodies = [ctx.body[m] / ctx.avg_body[m] for m in range(i, confirm_pos + 1)
+                   if ctx.avg_body[m] > 0 and (c[m] < o[m] if sell else c[m] > o[m])]
+    disp = max(disp_bodies) if disp_bodies else 0
+    if disp < C.DISPLACEMENT_MULT:
+        fails.append("no displacement (weak move away from the sweep)")
+
+    # ---- confluences
+    smt = smt_divergence(ctx.df, partner, ts, direction) if partner is not None else None
+    if smt:
+        conf.append("SMT divergence")
+    sb = any(in_window(ctx.idx[fvg[2]], a, b) for a, b in C.SILVER_BULLET)
+    if sb:
+        conf.append("Silver Bullet hour")
+    if disp >= 2.5:
+        conf.append("strong displacement")
+    if (info["htf"] or "").startswith(STRONG_LEVELS) or any(x.name.startswith(STRONG_LEVELS) for x in swept):
+        conf.append("swept a major level (weekly, IPDA, daily or 4H)")
+    lo_ote, hi_ote = min(ote), max(ote)
+    if fvg[0] <= hi_ote and fvg[1] >= lo_ote:
+        conf.append("FVG inside OTE 62-79%")
+    if ref is not None:
+        # breaker: the last opposite candle at the swing that the MSS broke
+        cand = [m for m in range(max(ref - 2, 0), ref + 1) if (c[m] < o[m] if sell else c[m] > o[m])]
+        if cand:
+            b = cand[-1]
+            if fvg[0] <= h[b] and fvg[1] >= l[b]:
+                conf.append("Unicorn (breaker + FVG)")
+    mo = ctx.midnight_open(ts)
+    if mo is not None:
+        if (entry > mo) if sell else (entry < mo):
+            conf.append(f"entry {'above' if sell else 'below'} midnight open")
+        else:
+            warns.append(f"entry is {'below' if sell else 'above'} the midnight open (buying high / selling low for the day)")
+    if kz == "London" and any(x.name.startswith("Asia") for x in swept):
+        conf.append("Judas swing (Asia range raided at London)")
+    if kz == "NY AM" and any(x.name.startswith("London") for x in swept):
+        conf.append("London range raided at NY")
+
+    # ---- soft warnings
+    pip = cfg["pip"]
+    if risk / pip < (3 if symbol != "XAUUSD" else 15):
+        warns.append(f"very tight stop ({risk / pip:.0f} pips): spread can take it out")
+    if ts.day_of_week == 4 and ts.hour >= 10:
+        warns.append("Friday after 10:00 NY: weekly profit-taking, moves often reverse")
+    if ts.day_of_week == 0 and kz == "London":
+        warns.append("Monday London: the week's range is still forming")
+    if t1[0] is not None:
+        moved = (entry - c[confirm_pos]) if sell else (c[confirm_pos] - entry)
+        if moved > 0.5 * abs(entry - t1[0]):
+            warns.append("price already ran half way to target 1: the limit may never fill")
+
+    score = len(conf)
+    if not fails:
+        grade = "A+" if score >= C.SCORE_A_PLUS else "A" if score >= C.SCORE_A else "B"
+    elif len(fails) <= 2 and rr is not None and rr >= 1.5 and score >= C.SCORE_A:
+        grade = "Risky"
+    else:
+        grade = "Skip"
+
     return Setup(
-        symbol=symbol, direction=direction, killzone=kz, sweep_time=ts,
+        symbol=symbol, direction=direction, killzone=kz or "outside killzone", model=model, sweep_time=ts,
         swept=sorted({x.name for x in swept}), sweep_extreme=extreme,
-        mss_time=ctx.idx[k], confirmed_at=confirmed_at, entry=float(entry),
+        mss_time=ctx.idx[k] if k is not None else ctx.idx[fvg[2]], confirmed_at=confirmed_at, entry=float(entry),
         fvg=(fvg[0], fvg[1]), stop=float(stop),
         t1=t1[0], t1_name=t1[1], t2=t2[0], t2_name=t2[1], rr=rr,
         ote=(float(ote[0]), float(ote[1])),
         draw=info["draw"], draw_price=info["draw_price"], premium_discount=info["pd"],
-        htf_array=info["htf"], smt=smt_divergence(ctx.df, partner, ts, direction) if partner is not None else None,
-        silver_bullet=sb, valid=not reasons, reasons=reasons,
+        htf_array=info["htf"], smt=smt, silver_bullet=sb,
+        valid=grade in ("A+", "A"), reasons=fails, grade=grade, score=score,
+        confluences=conf, warnings=warns, lots=round(lots, 2),
     )
 
 
@@ -491,7 +626,8 @@ def recent_sweeps(symbol: str, ctx: Context, now_pos: int, bars: int = 6):
                 continue
             extreme = float(ctx.h[i:now_pos].max() if sell else ctx.l[i:now_pos].min())
             ok, info, _ = bias_check(ctx, ts, direction, extreme, float(ctx.c[i]), swept)
-            if ok:
+            major = any(x.name.startswith(STRONG_LEVELS) for x in swept) or (info["htf"] or "").startswith(STRONG_LEVELS)
+            if ok and major:
                 out.append(dict(symbol=symbol, direction=direction, killzone=kz, time=ts,
                                 swept=sorted({x.name for x in swept}), extreme=extreme, **info))
     return out
