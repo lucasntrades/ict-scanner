@@ -1,0 +1,44 @@
+name: Killzone watch
+
+on:
+  schedule:
+    # start a little before each killzone (UTC, both daylight-saving offsets); extra starts are harmless
+    - cron: "45 5,6 * * 1-5"
+    - cron: "15 6,7,8,9 * * 1-5"
+    - cron: "45 10,11 * * 1-5"
+    - cron: "15 11,12,13,14,15 * * 1-5"
+  workflow_dispatch: {}
+
+concurrency:
+  group: killzone
+  cancel-in-progress: false
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - name: Watch the killzone
+        env:
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PYTHONUNBUFFERED: "1"
+          MODE: killzone
+        run: python -m scanner.loop
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}

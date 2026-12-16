@@ -114,6 +114,9 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     if extra and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS"):
         print("extra-aware session loop is handling this window")
         return 0
+    if C.KILLZONE_LOOP and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS") and ict.killzone_of(now):
+        print("killzone loop is handling this window")
+        return 0
     st = st if st is not None else load_state()
     # Telegram only keeps the "hi" message for 24 hours, so remember the chat once found
     if st.get("chat_id") and not os.environ.get("TELEGRAM_CHAT_ID"):

@@ -56,3 +56,4 @@ SEND_RISKY = True                # short warning for setups that look good but b
 # qualifying sweep, no cap on risky warnings. Lucas asked for this for NY AM on 16 Dec 2026.
 EXTRA_SESSIONS = [("2026-12-16 06:55", "2026-12-16 11:05")]
 LOOP_SECONDS = 180
+KILLZONE_LOOP = False            # True once killzone.yml runs a 3-minute loop through each killzone (public repo)
