@@ -28,6 +28,7 @@ from . import config as C
 
 SPLIT = pd.Timestamp(os.environ.get("SPLIT", "2026-07-01"), tz=C.TZ)
 SPREAD = {"EURUSD": 0.00008, "GBPUSD": 0.00012, "XAUUSD": 0.30}
+MIN_RISK = {"EURUSD": 0.0003, "GBPUSD": 0.0004, "XAUUSD": 1.0}   # skip trades with stops tighter than this
 ROLL = pd.Timedelta(hours=7)
 
 
@@ -70,7 +71,7 @@ def rsi(x, n):
 def run_trade(b: Bars, i, side, entry, stop, target, last_i, sym):
     """Market or already-filled trade from bar i (inclusive). Stop first if both hit in one bar."""
     risk = abs(entry - stop)
-    if risk <= 0:
+    if risk < MIN_RISK[sym]:
         return None
     for m in range(i, min(last_i, len(b.c) - 1) + 1):
         if side > 0:
@@ -92,6 +93,8 @@ def limit_trade(b: Bars, i, side, entry, stop, target, expiry_i, last_i, sym):
     for m in range(i, min(expiry_i, len(b.c) - 1) + 1):
         if (side > 0 and b.l[m] <= entry) or (side < 0 and b.h[m] >= entry):
             # same bar: assume stop checked from next bar if the fill bar didn't reach it
+            if abs(entry - stop) < MIN_RISK[sym]:
+                return None
             if (side > 0 and b.l[m] <= stop) or (side < 0 and b.h[m] >= stop):
                 return -1 - SPREAD[sym] / abs(entry - stop)
             return run_trade(b, m + 1, side, entry, stop, target, last_i, sym) if m + 1 < len(b.c) else None
