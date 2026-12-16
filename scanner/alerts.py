@@ -60,15 +60,36 @@ def watch_message(w: dict) -> str:
             f"Now waiting for a market structure shift with a fair value gap. Draw: {w['draw']} {f(w['draw_price'])}.")
 
 
+def _tg(token: str, method: str):
+    import urllib.error
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/{method}", timeout=20) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read().decode() or "{}") | {"http": e.code}
+
+
 def _discover_chat(token: str) -> str | None:
     """Without TELEGRAM_CHAT_ID, use the chat of the latest message sent to the bot."""
+    token = token.strip()
     try:
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates", timeout=20) as r:
-            res = json.loads(r.read().decode()).get("result", [])
+        me = _tg(token, "getMe")
+        if not me.get("ok"):
+            print(f"Telegram rejected the bot token: {me.get('description')} (check TELEGRAM_BOT_TOKEN)")
+            return None
+        print(f"Telegram bot is @{me['result'].get('username')}")
+        upd = _tg(token, "getUpdates")
+        if not upd.get("ok") and upd.get("http") == 409:
+            _tg(token, "deleteWebhook")
+            upd = _tg(token, "getUpdates")
+        res = upd.get("result", [])
+        print(f"Telegram updates waiting: {len(res)} ({upd.get('description', 'ok')})")
         for u in reversed(res):
-            msg = u.get("message") or u.get("channel_post") or {}
-            if msg.get("chat", {}).get("id"):
-                return str(msg["chat"]["id"])
+            for key in ("message", "edited_message", "channel_post", "my_chat_member"):
+                chat = (u.get(key) or {}).get("chat", {})
+                if chat.get("id"):
+                    print(f"Sending to chat {chat.get('username') or chat.get('title') or chat['id']}")
+                    return str(chat["id"])
     except Exception as e:
         print(f"Telegram chat lookup failed: {e}")
     return None
@@ -79,12 +100,12 @@ _CHAT: str | None = None
 
 def send(text: str) -> bool:
     global _CHAT
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip() or None
     chat = os.environ.get("TELEGRAM_CHAT_ID") or _CHAT
     if token and not chat:
         chat = _CHAT = _discover_chat(token)
         if not chat:
-            print("No Telegram chat found: send your bot any message first.")
+            print("No Telegram chat found: open the bot named above in Telegram, tap Start, send hi.")
     print("-" * 60)
     print(text)
     if not token or not chat:
