@@ -60,8 +60,31 @@ def watch_message(w: dict) -> str:
             f"Now waiting for a market structure shift with a fair value gap. Draw: {w['draw']} {f(w['draw_price'])}.")
 
 
+def _discover_chat(token: str) -> str | None:
+    """Without TELEGRAM_CHAT_ID, use the chat of the latest message sent to the bot."""
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates", timeout=20) as r:
+            res = json.loads(r.read().decode()).get("result", [])
+        for u in reversed(res):
+            msg = u.get("message") or u.get("channel_post") or {}
+            if msg.get("chat", {}).get("id"):
+                return str(msg["chat"]["id"])
+    except Exception as e:
+        print(f"Telegram chat lookup failed: {e}")
+    return None
+
+
+_CHAT: str | None = None
+
+
 def send(text: str) -> bool:
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    global _CHAT
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat = os.environ.get("TELEGRAM_CHAT_ID") or _CHAT
+    if token and not chat:
+        chat = _CHAT = _discover_chat(token)
+        if not chat:
+            print("No Telegram chat found: send your bot any message first.")
     print("-" * 60)
     print(text)
     if not token or not chat:

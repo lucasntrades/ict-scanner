@@ -15,7 +15,7 @@ ICT market maker model from the playbook forms. It only alerts; it never trades.
 
 ## Running
 GitHub Actions runs `python -m scanner.run` on the schedule in `.github/workflows/scan.yml`.
-Repository secrets: `TWELVEDATA_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+Repository secrets: `TWELVEDATA_API_KEY`, `TELEGRAM_BOT_TOKEN` (and optionally `TELEGRAM_CHAT_ID`; if missing, the bot uses the chat that last messaged it).
 Twelve Data free tier: 800 credits a day; each scan uses 3, plus 3 once a day for daily bars.
 
 ## Replay on your own history

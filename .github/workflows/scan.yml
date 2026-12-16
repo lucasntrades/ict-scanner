@@ -9,7 +9,12 @@ on:
     # Rest of the week, hourly, including Sunday evening's open
     - cron: "5 0-5,10,16-23 * * 1-5"
     - cron: "5 21-23 * * 0"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Send a test Telegram message"
+        type: boolean
+        default: true
 
 concurrency:
   group: scan
@@ -37,6 +42,7 @@ jobs:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_TEST: ${{ inputs.test && '1' || '0' }}
         run: python -m scanner.run
       - name: Save scanner state
         if: always()

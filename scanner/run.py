@@ -76,6 +76,9 @@ def briefing(ctxs, now) -> str:
 def main(now: pd.Timestamp | None = None):
     now = now or pd.Timestamp.now(tz=C.TZ)
     st = load_state()
+    if os.environ.get("SEND_TEST") == "1":
+        ok = alerts.send(f"✅ ICT scanner connected ({now:%H:%M} NY). Watching EURUSD, GBPUSD and XAUUSD.")
+        print("test message sent" if ok else "test message FAILED")
     today = str(ict.trading_date(pd.DatetimeIndex([now]))[0].date())
     if now.dayofweek == 5 or (now.dayofweek == 4 and now.hour >= 17) or (now.dayofweek == 6 and now.hour < 17):
         print("market closed")
