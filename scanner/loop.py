@@ -11,7 +11,7 @@ os.environ["LOOP"] = "1"
 
 def killzone_end(now):
     """End of the killzone we're in (or about to enter within 15 min), else None."""
-    for kz, (a, b) in C.KILLZONES.items():
+    for kz, (a, b) in C.LOOP_WINDOWS.items():
         start = now.normalize() + pd.Timedelta(hours=int(a[:2]), minutes=int(a[3:]))
         end = now.normalize() + pd.Timedelta(hours=int(b[:2]), minutes=int(b[3:]))
         if start - pd.Timedelta(minutes=15) <= now < end:

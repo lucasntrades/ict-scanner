@@ -177,6 +177,10 @@ def paper_signals(st, frames, dailies, now):
     st["paper"] = [p for p in paper if p["time"] >= cutoff]
 
 
+def in_loop_window(now) -> bool:
+    return any(ict.in_window(now, a, b) for a, b in C.LOOP_WINDOWS.values())
+
+
 def extra_mode(now) -> bool:
     return any(pd.Timestamp(a, tz=C.TZ) <= now <= pd.Timestamp(b, tz=C.TZ) for a, b in C.EXTRA_SESSIONS)
 
@@ -187,7 +191,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     if extra and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS"):
         print("extra-aware session loop is handling this window")
         return 0
-    if C.KILLZONE_LOOP and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS") and ict.killzone_of(now):
+    if C.KILLZONE_LOOP and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS") and in_loop_window(now):
         print("killzone loop is handling this window")
         return 0
     st = st if st is not None else load_state()
