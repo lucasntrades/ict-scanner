@@ -73,6 +73,42 @@ def briefing(ctxs, now) -> str:
     return "\n".join(lines)
 
 
+def track_alerts(st, ctxs, now):
+    """Check every alert against what price did afterwards; report each result once."""
+    for a in st.get("alerts", []):
+        if a.get("result") not in (None, "open", "pending"):
+            continue
+        ctx = ctxs.get(a["symbol"])
+        if ctx is None:
+            continue
+        s = ict.Setup(symbol=a["symbol"], direction=a["direction"], killzone="", sweep_time=pd.Timestamp(a["confirmed_at"]),
+                      swept=[], sweep_extreme=a["sweep_extreme"], mss_time=pd.Timestamp(a["confirmed_at"]),
+                      confirmed_at=pd.Timestamp(a["confirmed_at"]), entry=a["entry"], fvg=tuple(a["fvg"]), stop=a["stop"],
+                      t1=a["t1"], t1_name=None, t2=None, t2_name=None, rr=a["rr"], ote=(0, 0), draw=None, draw_price=None,
+                      premium_discount="", htf_array=None, smt=None, silver_bullet=False, valid=True)
+        ict.simulate(ctx, s)
+        a["result"], a["result_r"] = s.result, s.result_r
+        if s.result in ("open", "pending"):
+            continue
+        icon = {"win": "✅", "loss": "❌", "time exit": "⏱", "not filled": "⚪", "cancelled": "⚪"}[s.result]
+        text = {"win": f"hit target 1 (+{s.result_r:.1f}R)", "loss": "hit the stop (-1R)",
+                "time exit": f"closed at 11:30 NY ({s.result_r:+.1f}R)", "not filled": "price never came back to the entry",
+                "cancelled": "cancelled: price closed beyond the sweep before filling"}[s.result]
+        alerts.send(f"{icon} Result: {a['symbol']} {a['direction']} ({a['grade']}) from {pd.Timestamp(a['confirmed_at']):%H:%M} NY: {text}.")
+    st["alerts"] = [a for a in st.get("alerts", []) if pd.Timestamp(a["confirmed_at"]) > now - pd.Timedelta(days=30)]
+
+
+def scorecard(st, since) -> str | None:
+    al = [a for a in st.get("alerts", []) if pd.Timestamp(a["confirmed_at"]) >= since]
+    if not al:
+        return None
+    done = [a for a in al if a["result"] in ("win", "loss", "time exit")]
+    r = sum(a["result_r"] for a in done)
+    wins = sum(a["result"] == "win" for a in done)
+    return (f"📊 Alerts since {since:%a %H:%M} NY: {len(al)} sent, {len(done)} filled, {wins} won, total {r:+.1f}R. "
+            f"Not filled: {sum(a['result'] in ('not filled', 'cancelled') for a in al)}.")
+
+
 def session_wrap(st, frames, ctxs, now, today):
     """Once a killzone has ended, say what happened, so silence never looks like a broken bot."""
     if now.day_of_week >= 5:
@@ -99,6 +135,9 @@ def session_wrap(st, frames, ctxs, now, today):
         other = ", ".join(f"{counts[g]} {g}" for g in ("B", "Risky") if counts.get(g))
         if other:
             lines.append(f"Lower-grade patterns seen and filtered out: {other}.")
+        sc = scorecard(st, start)
+        if sc:
+            lines.append(sc)
         lines.append("The bot is running normally.")
         if alerts.send("\n".join(lines)):
             st["sent"][key] = now.isoformat()
@@ -171,6 +210,10 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                     st["sent"][rk] = now.isoformat()
                 if alerts.send(alerts.setup_message(s, news)):
                     st["sent"][s.key()] = now.isoformat()
+                    st.setdefault("alerts", []).append(dict(
+                        key=s.key(), symbol=sym, direction=s.direction, grade=s.grade, model=s.model,
+                        confirmed_at=s.confirmed_at.isoformat(), entry=s.entry, stop=s.stop, t1=s.t1,
+                        rr=s.rr, sweep_extreme=s.sweep_extreme, fvg=list(s.fvg), result=None, result_r=None))
         for w in ict.recent_sweeps(sym, ctx, len(df), bars=4, major_only=not extra):
             k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
             if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:
@@ -194,6 +237,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                    f"{'down' if u['side'] == 'sell' else 'up'} with a fair value gap. I'll send a full alert if it grades A.")
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
+    track_alerts(st, ctxs, now)
     session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:
         st["chat_id"] = alerts._CHAT
