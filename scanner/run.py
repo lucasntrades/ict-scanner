@@ -76,6 +76,9 @@ def briefing(ctxs, now) -> str:
 def main(now: pd.Timestamp | None = None):
     now = now or pd.Timestamp.now(tz=C.TZ)
     st = load_state()
+    # Telegram only keeps the "hi" message for 24 hours, so remember the chat once found
+    if st.get("chat_id") and not os.environ.get("TELEGRAM_CHAT_ID"):
+        alerts._CHAT = st["chat_id"]
     if os.environ.get("SEND_TEST") == "1":
         ok = alerts.send(f"✅ ICT scanner connected ({now:%H:%M} NY). Watching EURUSD, GBPUSD and XAUUSD.")
         print("test message sent" if ok else "test message FAILED")
@@ -126,6 +129,8 @@ def main(now: pd.Timestamp | None = None):
                 continue
             if alerts.send(alerts.watch_message(w)):
                 st["sent"][k] = st["sent"][kz_key] = now.isoformat()
+    if alerts._CHAT:
+        st["chat_id"] = alerts._CHAT
     save_state(st, now)
     return 0
 
