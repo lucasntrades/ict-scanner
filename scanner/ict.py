@@ -635,12 +635,12 @@ def recent_sweeps(symbol: str, ctx: Context, now_pos: int, bars: int = 6):
 
 # ---------------------------------------------------------------- outcome (replay only)
 
-def simulate(ctx: Context, s: Setup) -> Setup:
+def simulate(ctx: Context, s: Setup, expiry_min: int | None = None) -> Setup:
     """Fill at entry within the expiry, then whichever of stop or target 1 is hit first.
     Same-bar stop and target counts as a loss. Open trades close at 11:30 NY."""
     sell = s.direction == "sell"
     p = ctx.pos(s.confirmed_at)
-    expiry = s.confirmed_at + pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
+    expiry = s.confirmed_at + pd.Timedelta(minutes=expiry_min or C.ENTRY_EXPIRY_MIN)
     day_end = s.confirmed_at.normalize() + pd.Timedelta(hours=11, minutes=30)
     if s.confirmed_at >= day_end:
         day_end += pd.Timedelta(days=1)

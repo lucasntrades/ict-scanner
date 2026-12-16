@@ -32,6 +32,7 @@ def history(symbol, pages):
         df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("datetime"))).tz_localize(C.TZ, ambiguous="NaT", nonexistent="shift_forward")
         df = df[df.index.notna()][["open", "high", "low", "close"]].astype(float)
         frames.append(df)
+        print(f"{symbol}: page {len(frames)} {len(df)} bars from {df.index.min()}", flush=True)
         end = df.index.min()
         if len(df) < 5000:
             break
@@ -62,6 +63,7 @@ def main():
         setups = ict.find_setups(sym, df, partner=frames.get(p) if p else None, ctx=ctx)
         for s in setups:
             ict.simulate(ctx, s)
+            s._ctx = ctx
         allrows += setups
     hdr = ["| Group | Setups | Filled | Win rate | Total R | R per trade |", "|---|---|---|---|---|---|"]
     out.append("## By grade\n" + "\n".join(hdr))
@@ -89,12 +91,32 @@ def main():
     out.append("\n## Alerted setups\n| When (NY) | Market | Side | Model | Grade | R:R | Result | Confluences |\n|---|---|---|---|---|---|---|---|")
     for s in sorted(alerted, key=lambda s: s.confirmed_at):
         out.append(f"| {s.confirmed_at:%Y-%m-%d %H:%M} | {s.symbol} | {s.direction} | {s.model} | {s.grade} | {s.rr:.1f} | {s.result} {s.result_r} | {', '.join(s.confluences)} |")
+    out.append("\n## Entry and expiry variants (A+/A only, and all setups passing hard rules)\n" + "\n".join(hdr))
+    import copy
+    for mode in ("far", "ce", "near"):
+        for exp in (30, 60, 120):
+            for label, group in (("A+/A", alerted), ("A+/A/B", passed)):
+                res = []
+                for s in group:
+                    v = copy.copy(s)
+                    lo, hi = v.fvg
+                    sell = v.direction == "sell"
+                    v.entry = {"far": hi if sell else lo, "near": lo if sell else hi, "ce": (lo + hi) / 2}[mode]
+                    risk = abs(v.stop - v.entry)
+                    if v.t1 is None or risk <= 0:
+                        continue
+                    v.rr = abs(v.entry - v.t1) / risk
+                    ict.simulate(s._ctx, v, exp)
+                    res.append(v)
+                out.append(stats(res, f"{label} entry {mode}, expiry {exp}m"))
     text = "\n".join(out)
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:
             fh.write(text + "\n")
+    for s in allrows:
+        del s._ctx
     rows = pd.DataFrame([s.as_dict() for s in allrows])
     os.makedirs("results", exist_ok=True)
     rows.to_csv("results/backtest_setups.csv", index=False)
