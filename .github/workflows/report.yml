@@ -1,7 +1,12 @@
 name: Report (no alerts)
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      module:
+        default: report
+      day:
+        default: ""
 
 jobs:
   report:
@@ -16,4 +21,5 @@ jobs:
       - run: pip install -r requirements.txt
       - env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
-        run: python -m scanner.report
+          DAY: ${{ inputs.day }}
+        run: python -m scanner.${{ inputs.module || 'report' }}
