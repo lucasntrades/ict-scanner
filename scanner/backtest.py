@@ -70,6 +70,7 @@ def main():
     allrows = []
     for sym, df in frames.items():
         print(f"{sym}: {len(df)} bars {df.index.min():%Y-%m-%d} to {df.index.max():%Y-%m-%d}", flush=True)
+        t0 = time.time()
         ctx = ict.Context(df, symbol=sym)
         p = C.SYMBOLS[sym]["smt"]
         setups = ict.find_setups(sym, df, partner=frames.get(p) if p else None, ctx=ctx)
@@ -77,6 +78,7 @@ def main():
             ict.simulate(ctx, s)
             s._ctx = ctx
         allrows += setups
+        print(f"{sym}: {len(setups)} setups in {time.time() - t0:.0f}s", flush=True)
     print("R figures are after spread (EURUSD 0.8 pip, GBPUSD 1.2 pips, gold $0.30).")
     hdr = ["| Group | Setups | Filled | Win rate | Total R | R per trade |", "|---|---|---|---|---|---|"]
     out.append("## By grade\n" + "\n".join(hdr))

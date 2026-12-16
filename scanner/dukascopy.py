@@ -36,6 +36,8 @@ def _day(symbol: str, day: pd.Timestamp, cache: str):
                 if e.code == 404:
                     raw = b""
                     break
+                if attempt == 0:
+                    print(f"HTTP {e.code} for {symbol} {day:%Y-%m-%d}, retrying", flush=True)
                 time.sleep(2 ** attempt)
             except Exception:
                 time.sleep(2 ** attempt)
@@ -64,8 +66,17 @@ def history(symbol: str, days: int, end: pd.Timestamp | None = None, cache: str 
     os.makedirs(cache, exist_ok=True)
     end = (end or pd.Timestamp.utcnow().tz_localize(None)).normalize() - pd.Timedelta(days=1)
     dates = [d for d in pd.date_range(end - pd.Timedelta(days=days), end, freq="D") if d.dayofweek != 5]
+    t0 = time.time()
+    done = [0]
+
+    def get(d):
+        r = _day(symbol, d, cache)
+        done[0] += 1
+        if done[0] % 50 == 0:
+            print(f"{symbol}: {done[0]}/{len(dates)} days fetched ({time.time() - t0:.0f}s)", flush=True)
+        return r
     with cf.ThreadPoolExecutor(4) as ex:
-        parts = [p for p in ex.map(lambda d: _day(symbol, d, cache), dates) if p is not None and len(p)]
+        parts = [p for p in ex.map(get, dates) if p is not None and len(p)]
     m1 = pd.concat(parts).sort_index()
     m1.index = m1.index.tz_convert(C.TZ)
     m5 = m1.resample("5min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()

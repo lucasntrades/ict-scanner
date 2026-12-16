@@ -201,7 +201,13 @@ class Context:
         for i in lo:
             self.m15_levels.append(Level("15m swing low", self.m15["low"].iloc[i], "SSL", self.m15.index[i + 1] + pd.Timedelta(minutes=15)))
 
+        self.m15_levels.sort(key=lambda x: x.avail)
+        self._m15_avail = pd.DatetimeIndex([x.avail for x in self.m15_levels])
+        self.htf_fvgs.sort(key=lambda g: g["avail"])
+        self._fvg_avail = pd.DatetimeIndex([g["avail"] for g in self.htf_fvgs])
         self._day_cache: dict = {}
+        self._lv_cache: dict = {}
+        self._fvg_cache: dict = {}
 
     def midnight_open(self, ts: pd.Timestamp):
         m = ts.normalize()
@@ -277,18 +283,27 @@ class Context:
         return lv, adr
 
     def live_levels(self, t: pd.Timestamp, side: str, lookback_days: int = 3):
+        key = (t, side, lookback_days)
+        if key in self._lv_cache:
+            return self._lv_cache[key]
         td = trading_date(pd.DatetimeIndex([t]))[0]
         lv, adr = self.day_levels(td)
         cutoff = t - pd.Timedelta(days=lookback_days)
         cands = [x for x in lv if x.side == side and x.avail <= t]
-        cands += [x for x in self.m15_levels if x.side == side and cutoff <= x.avail <= t]
-        return [x for x in cands if not self.taken(x, t)], adr
+        a = self._m15_avail.searchsorted(cutoff)
+        b = self._m15_avail.searchsorted(t, side="right")
+        cands += [x for x in self.m15_levels[a:b] if x.side == side]
+        out = ([x for x in cands if not self.taken(x, t)], adr)
+        self._lv_cache[key] = out
+        return out
 
     def open_htf_fvgs(self, t: pd.Timestamp):
+        if t in self._fvg_cache:
+            return self._fvg_cache[t]
         out = []
-        for g in self.htf_fvgs:
-            if g["avail"] > t:
-                continue
+        a = self._fvg_avail.searchsorted(t - pd.Timedelta(days=120))
+        b = self._fvg_avail.searchsorted(t, side="right")
+        for g in self.htf_fvgs[a:b]:
             a, b = self.pos(g["avail"]), self.pos(t)
             if b > a:
                 # filled once price trades fully through the gap
@@ -297,6 +312,7 @@ class Context:
                 if g["dir"] == "bull" and self.l[a:b].min() <= g["lo"]:
                     continue
             out.append(g)
+        self._fvg_cache[t] = out
         return out
 
 
