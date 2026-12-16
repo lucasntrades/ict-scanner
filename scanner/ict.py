@@ -497,7 +497,8 @@ def _evaluate(ctx, symbol, cfg, direction, model, i, swept, adr, k, fvg, ref, pa
     confirmed_at = ctx.idx[confirm_pos] + M5
     extreme = float(h[i:confirm_pos + 1].max() if sell else l[i:confirm_pos + 1].min())
     leg_end = float(l[i:confirm_pos + 1].min() if sell else h[i:confirm_pos + 1].max())
-    entry = fvg[1] if sell else fvg[0]
+    lo_f, hi_f = fvg[0], fvg[1]
+    entry = {"far": hi_f if sell else lo_f, "near": lo_f if sell else hi_f, "ce": (lo_f + hi_f) / 2}[C.ENTRY_MODE]
     stop = extreme + cfg["buffer"] if sell else extreme - cfg["buffer"]
     risk = (stop - entry) if sell else (entry - stop)
     if risk <= 0:

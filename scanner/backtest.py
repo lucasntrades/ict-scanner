@@ -85,6 +85,10 @@ def main():
         out.append(stats([s for s in passed if not any(c.startswith(cf) for c in s.confluences)], f"without {cf}"))
     for n in range(0, 7):
         out.append(stats([s for s in passed if s.score == n], f"score {n}"))
+    out.append("\n## Setups that broke exactly one rule, by rule\n" + "\n".join(hdr))
+    one = [s for s in allrows if len(s.reasons) == 1]
+    for r in sorted({s.reasons[0].split(" only")[0].split(":")[0] for s in one}):
+        out.append(stats([s for s in one if s.reasons[0].startswith(r)], r[:60]))
     out.append("\n## Rules that knocked setups out (Risky + Skip)\n")
     rs = pd.Series([r.split(" only")[0].split(":")[0] for s in allrows if s.grade in ("Risky", "Skip") for r in s.reasons])
     out.append(rs.value_counts().head(10).to_string() if len(rs) else "none")

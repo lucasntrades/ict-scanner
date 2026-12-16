@@ -27,7 +27,8 @@ SWEEP_CLOSE_BACK_BARS = 3        # sweep: close back inside within 3 bars [guess
 MSS_MAX_BARS = 12                # MSS within 60 minutes of the sweep (12 x M5) [guess]
 DISPLACEMENT_MULT = 1.5          # body >= 1.5x 20-bar average body [guess]
 MIN_RR = 2.0                     # target 1 must be at least 2R
-ENTRY_EXPIRY_MIN = 30            # cancel the limit if not filled in 30 minutes [guess]
+ENTRY_EXPIRY_MIN = 60            # cancel the limit if not filled in 60 minutes (backtest: 60 beat 30 and 120)
+ENTRY_MODE = "ce"               # FVG entry: "ce" = 50% (consequent encroachment), "near" = first touch, "far" = far edge
 HTF_NEAR_ADR = 0.10              # sweep counts as "at the HTF PD array" within 0.10 x ADR [guess]
 DRAW_MAX_ADR = 2.0               # draw on liquidity must be within 2x ADR [guess]
 ADR_DAYS = 10

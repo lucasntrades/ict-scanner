@@ -72,7 +72,7 @@ def test_finds_textbook_sell_model():
     s = hit[0]
     assert "previous day high" in s.swept
     assert s.stop > s.sweep_extreme > pdh
-    assert s.fvg[0] < s.entry <= s.fvg[1] + 1e-12 and s.t1 < s.entry
+    assert s.fvg[0] - 1e-12 <= s.entry <= s.fvg[1] + 1e-12 and s.t1 < s.entry
     assert s.valid, s.reasons
     assert s.htf_array == "previous day high"
     print(alerts.setup_message(s, []))
