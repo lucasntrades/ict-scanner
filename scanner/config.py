@@ -1,0 +1,42 @@
+"""Settings for the ICT setup scanner. Rules follow the ICT market maker model playbook (v1).
+
+Anything marked [guess] is a playbook guess we expect to tune after backtesting.
+"""
+
+TZ = "America/New_York"
+
+# Twelve Data symbol, pip size, stop buffer (price units), SMT partner
+SYMBOLS = {
+    "EURUSD": {"td": "EUR/USD", "pip": 0.0001, "buffer": 0.0001, "smt": "GBPUSD", "digits": 5},
+    "GBPUSD": {"td": "GBP/USD", "pip": 0.0001, "buffer": 0.0001, "smt": "EURUSD", "digits": 5},
+    "XAUUSD": {"td": "XAU/USD", "pip": 0.1, "buffer": 0.30, "smt": None, "digits": 2},
+}
+
+# Killzones in New York time (start, end) as "HH:MM". Trades only form inside these.
+KILLZONES = {
+    "London": ("02:00", "05:00"),
+    "NY AM": ("07:00", "11:00"),
+}
+# Silver Bullet hours (logged on the alert, not required)
+SILVER_BULLET = [("03:00", "04:00"), ("10:00", "11:00"), ("14:00", "15:00")]
+
+# Asia range used as liquidity (NY time, previous evening to midnight)
+ASIA = ("20:00", "00:00")
+
+SWEEP_CLOSE_BACK_BARS = 3        # sweep: close back inside within 3 bars [guess]
+MSS_MAX_BARS = 12                # MSS within 60 minutes of the sweep (12 x M5) [guess]
+DISPLACEMENT_MULT = 1.5          # body >= 1.5x 20-bar average body [guess]
+MIN_RR = 2.0                     # target 1 must be at least 2R
+ENTRY_EXPIRY_MIN = 30            # cancel the limit if not filled in 30 minutes [guess]
+HTF_NEAR_ADR = 0.10              # sweep counts as "at the HTF PD array" within 0.10 x ADR [guess]
+DRAW_MAX_ADR = 2.0               # draw on liquidity must be within 2x ADR [guess]
+ADR_DAYS = 10
+SMT_LOOKBACK_BARS = 24           # 2 hours of M5 bars
+
+# News: high-impact events for these currencies are flagged on alerts
+NEWS_CURRENCIES = {"USD", "EUR", "GBP"}
+NEWS_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+NEWS_WINDOW_MIN = 60
+
+# Daily briefing sent once per weekday at/after this NY time
+BRIEFING_AT = "01:30"

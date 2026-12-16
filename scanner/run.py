@@ -1,0 +1,131 @@
+"""One live scan: fetch prices, find fresh setups, send alerts. Run every 5-15 minutes.
+
+Env: TWELVEDATA_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, STATE_DIR (default ./state)
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from . import alerts, config as C, data, ict
+
+STATE_DIR = Path(os.environ.get("STATE_DIR", "state"))
+FRESH = pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
+
+
+def load_state():
+    p = STATE_DIR / "state.json"
+    if p.exists():
+        return json.loads(p.read_text())
+    return {"sent": {}, "briefing": None, "daily_fetched": None}
+
+
+def save_state(st, now):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # keep a week of alert keys
+    cutoff = (now - pd.Timedelta(days=7)).isoformat()
+    st["sent"] = {k: v for k, v in st["sent"].items() if v >= cutoff}
+    (STATE_DIR / "state.json").write_text(json.dumps(st, indent=1))
+
+
+def daily_history(symbol, st, today):
+    """Daily bars for IPDA 20/40/60, refreshed once per trading day (saves API credits)."""
+    p = STATE_DIR / f"daily_{symbol}.csv"
+    if p.exists() and st.get("daily_fetched") == today:
+        d = pd.read_csv(p, index_col=0, parse_dates=True)
+        return d
+    try:
+        d = data.twelvedata(symbol, "1day", 90)
+        d.index = d.index.tz_localize(None).normalize()
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        d.to_csv(p)
+        return d
+    except Exception as e:
+        print(f"daily fetch failed for {symbol}: {e}")
+        return pd.read_csv(p, index_col=0, parse_dates=True) if p.exists() else None
+
+
+def briefing(ctxs, now) -> str:
+    lines = [f"☀️ ICT briefing {now:%a %d %b}, levels in play (NY time)"]
+    for sym, ctx in ctxs.items():
+        if ctx is None:
+            continue
+        t = ctx.idx[-1] + ict.M5
+        px = float(ctx.c[-1])
+        f = lambda x: alerts.fmt(sym, x)
+        lines.append(f"\n{sym} at {f(px)}")
+        for direction in ("sell", "buy"):
+            ok, info, why = ict.bias_check(ctx, t, direction, px, px)
+            d = "Sell" if direction == "sell" else "Buy"
+            draw = f"draw {info['draw']} {f(info['draw_price'])}" if info["draw"] else "no draw"
+            lines.append(f"  {d} side: {draw}; price in {info['pd']}")
+        above, _ = ctx.live_levels(t, "BSL", 1)
+        below, _ = ctx.live_levels(t, "SSL", 1)
+        above = sorted({(x.price, x.name) for x in above if x.htf or 'Asia' in x.name})[:3]
+        below = sorted({(x.price, x.name) for x in below if x.htf or 'Asia' in x.name}, reverse=True)[:3]
+        lines.append("  Above: " + ", ".join(f"{n} {f(p)}" for p, n in above))
+        lines.append("  Below: " + ", ".join(f"{n} {f(p)}" for p, n in below))
+    lines.append("\nI'll alert when a sweep at these levels turns into a setup in the London or NY AM killzone.")
+    return "\n".join(lines)
+
+
+def main(now: pd.Timestamp | None = None):
+    now = now or pd.Timestamp.now(tz=C.TZ)
+    st = load_state()
+    today = str(ict.trading_date(pd.DatetimeIndex([now]))[0].date())
+    if now.dayofweek == 5 or (now.dayofweek == 4 and now.hour >= 17) or (now.dayofweek == 6 and now.hour < 17):
+        print("market closed")
+        return 0
+
+    frames, ctxs = {}, {}
+    for sym in C.SYMBOLS:
+        try:
+            frames[sym] = data.drop_open_bar(data.twelvedata(sym), now)
+        except Exception as e:
+            print(f"fetch failed for {sym}: {e}")
+    dailies = {sym: daily_history(sym, st, today) for sym in frames}
+    st["daily_fetched"] = today
+    for sym, df in frames.items():
+        ctxs[sym] = ict.Context(df, dailies.get(sym))
+
+    events = data.news_events()
+
+    # morning briefing once per weekday
+    if st.get("briefing") != today and ict.in_window(now, C.BRIEFING_AT, "11:00") and now.dayofweek < 5:
+        alerts.send(briefing(ctxs, now))
+        st["briefing"] = today
+
+    since = now - pd.Timedelta(hours=3)
+    for sym, df in frames.items():
+        ctx = ctxs[sym]
+        partner_sym = C.SYMBOLS[sym]["smt"]
+        partner = frames.get(partner_sym) if partner_sym else None
+        setups = ict.find_setups(sym, df, partner=partner, since=since, ctx=ctx)
+        setup_sweeps = {(s.direction, s.sweep_time) for s in setups if s.valid}
+        for s in setups:
+            if not s.valid or now - s.confirmed_at > FRESH:
+                continue
+            if s.key() in st["sent"]:
+                continue
+            alerts.send(alerts.setup_message(s, data.news_near(events, sym, now)))
+            st["sent"][s.key()] = now.isoformat()
+        for w in ict.recent_sweeps(sym, ctx, len(df), bars=4):
+            k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
+            if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:
+                continue
+            # one watch alert per symbol/direction per killzone
+            kz_key = f"watchkz|{sym}|{w['direction']}|{today}|{w['killzone']}"
+            if kz_key in st["sent"]:
+                continue
+            alerts.send(alerts.watch_message(w))
+            st["sent"][k] = st["sent"][kz_key] = now.isoformat()
+    save_state(st, now)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
