@@ -44,7 +44,7 @@ def trading_date(idx: pd.DatetimeIndex) -> pd.DatetimeIndex:
 def resample_daily(df: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby(trading_date(df.index))
     d = g.agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"))
-    d = d[d.index.dayofweek < 5]  # Sunday-evening bars already roll into Monday
+    d = d[d.index.day_of_week < 5]  # Sunday-evening bars already roll into Monday
     return d
 
 
@@ -364,7 +364,7 @@ def find_setups(symbol: str, df5: pd.DataFrame, daily_ext: pd.DataFrame | None =
     for i in range(max(start, 25), n):
         ts = ctx.idx[i]
         kz = killzone_of(ts)
-        if kz is None or ts.dayofweek >= 5:
+        if kz is None or ts.day_of_week >= 5:
             continue
         for direction in ("sell", "buy"):
             s = _try_setup(ctx, symbol, cfg, i, kz, direction, partner)

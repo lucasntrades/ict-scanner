@@ -9,8 +9,8 @@ from scanner import ict, config as C, alerts
 def random_walk(days=45, seed=1, start=1.0800, vol=0.00018):
     rng = np.random.default_rng(seed)
     idx = pd.date_range("2026-09-01 00:00", periods=days * 288, freq="5min", tz=C.TZ)
-    idx = idx[(idx.dayofweek < 5) | ((idx.dayofweek == 6) & (idx.hour >= 17))]
-    idx = idx[~((idx.dayofweek == 4) & (idx.hour >= 17))]
+    idx = idx[(idx.day_of_week < 5) | ((idx.day_of_week == 6) & (idx.hour >= 17))]
+    idx = idx[~((idx.day_of_week == 4) & (idx.hour >= 17))]
     ret = rng.normal(0, vol, len(idx))
     close = start + np.cumsum(ret)
     open_ = np.r_[start, close[:-1]]

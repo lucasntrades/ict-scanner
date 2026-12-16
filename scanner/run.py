@@ -80,7 +80,7 @@ def main(now: pd.Timestamp | None = None):
         ok = alerts.send(f"✅ ICT scanner connected ({now:%H:%M} NY). Watching EURUSD, GBPUSD and XAUUSD.")
         print("test message sent" if ok else "test message FAILED")
     today = str(ict.trading_date(pd.DatetimeIndex([now]))[0].date())
-    if now.dayofweek == 5 or (now.dayofweek == 4 and now.hour >= 17) or (now.dayofweek == 6 and now.hour < 17):
+    if now.day_of_week == 5 or (now.day_of_week == 4 and now.hour >= 17) or (now.day_of_week == 6 and now.hour < 17):
         print("market closed")
         return 0
 
@@ -98,9 +98,9 @@ def main(now: pd.Timestamp | None = None):
     events = data.news_events()
 
     # morning briefing once per weekday
-    if st.get("briefing") != today and ict.in_window(now, C.BRIEFING_AT, "11:00") and now.dayofweek < 5:
-        alerts.send(briefing(ctxs, now))
-        st["briefing"] = today
+    if st.get("briefing") != today and ict.in_window(now, C.BRIEFING_AT, "11:00") and now.day_of_week < 5:
+        if alerts.send(briefing(ctxs, now)):
+            st["briefing"] = today
 
     since = now - pd.Timedelta(hours=3)
     for sym, df in frames.items():
@@ -114,8 +114,8 @@ def main(now: pd.Timestamp | None = None):
                 continue
             if s.key() in st["sent"]:
                 continue
-            alerts.send(alerts.setup_message(s, data.news_near(events, sym, now)))
-            st["sent"][s.key()] = now.isoformat()
+            if alerts.send(alerts.setup_message(s, data.news_near(events, sym, now))):
+                st["sent"][s.key()] = now.isoformat()
         for w in ict.recent_sweeps(sym, ctx, len(df), bars=4):
             k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
             if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:
@@ -124,8 +124,8 @@ def main(now: pd.Timestamp | None = None):
             kz_key = f"watchkz|{sym}|{w['direction']}|{today}|{w['killzone']}"
             if kz_key in st["sent"]:
                 continue
-            alerts.send(alerts.watch_message(w))
-            st["sent"][k] = st["sent"][kz_key] = now.isoformat()
+            if alerts.send(alerts.watch_message(w)):
+                st["sent"][k] = st["sent"][kz_key] = now.isoformat()
     save_state(st, now)
     return 0
 
