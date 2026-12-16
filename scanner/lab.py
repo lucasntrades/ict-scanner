@@ -411,7 +411,7 @@ def label(fam, prm):
         if isinstance(v, (int, np.integer)) and v > 300:
             return f"{v // 60:02d}{v % 60:02d}"
         return str(v)
-    return fam + " " + " ".join(f"{k}={f(v)}" for k, v in prm.items() if k != "kind")
+    return fam + " " + " ".join(f"{k}={f(v)}" for k, v in prm.items() if not (k == "kind" and fam in ("don", "ma", "rsi", "tsmom", "ibs", "nr")))
 
 
 def stats(rs):
