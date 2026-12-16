@@ -1,0 +1,33 @@
+import numpy as np
+import pandas as pd
+
+from scanner import strategies
+
+
+def _frame(trend=-1.0):
+    idx = pd.date_range("2026-10-01 18:00", "2026-12-16 08:55", freq="5min", tz="America/New_York")
+    idx = idx[idx.dayofweek < 5]
+    rng = np.random.default_rng(1)
+    c = 3700 + np.cumsum(rng.normal(trend * 0.02, 1.0, len(idx)))
+    o = np.r_[c[0], c[:-1]]
+    df = pd.DataFrame(dict(open=o, high=np.maximum(o, c) + 0.5, low=np.minimum(o, c) - 0.5, close=c), index=idx)
+    # today: steady fall from the 17:00 open, then a $25 drop at 08:00-08:15
+    today = df.index >= pd.Timestamp("2026-12-15 17:00", tz="America/New_York")
+    df.loc[today, ["open", "high", "low", "close"]] -= np.linspace(0, 30, today.sum())[:, None]
+    late = df.index >= pd.Timestamp("2026-12-16 08:00", tz="America/New_York")
+    df.loc[late, ["open", "high", "low", "close"]] -= np.linspace(0, 25, late.sum())[:, None]
+    daily = df.resample("1D").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    daily.index = daily.index.tz_localize(None)
+    return df, daily
+
+
+def test_s3_fires_on_down_day_and_tracks():
+    df, daily = _frame()
+    daily = pd.concat([daily.iloc[:1].assign(close=4000.0)] * 60 + [daily])  # long history above: MA50 says down
+    daily.index = pd.date_range(end=daily.index[-1], periods=len(daily), freq="D")
+    now = pd.Timestamp("2026-12-16 09:00", tz="America/New_York")
+    sigs = strategies.check("XAUUSD", df, daily, now)
+    s3 = [s for s in sigs if s["code"] == "S3"]
+    assert s3 and s3[0]["side"] == -1 and s3[0]["stop"] > s3[0]["entry"]
+    assert "PAPER" in strategies.message(s3[0])
+    assert strategies.outcome(s3[0], df, now) is None  # still open before 16:00

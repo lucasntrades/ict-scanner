@@ -1,7 +1,7 @@
 """Print what the scanner sees today (all grades, sweeps), without sending anything."""
 import pandas as pd
 
-from . import config as C, data, ict
+from . import config as C, data, ict, strategies
 
 
 def main():
@@ -17,6 +17,16 @@ def main():
                   f"conf={len(s.confluences)} fails={'; '.join(s.reasons)}")
         for w in ict.recent_sweeps(sym, ctx, len(df), bars=72, major_only=False):
             print(f"  sweep {w['time']:%H:%M} {w['direction']} {', '.join(w['swept'])}")
+        try:
+            d = data.twelvedata(sym, "1day", 90)
+            d.index = d.index.tz_localize(None).normalize()
+            full = data.drop_open_bar(data.twelvedata(sym), now)
+            print("  strategy context:", strategies.context(full, d, ict.trading_date(pd.DatetimeIndex([now]))[0]))
+            for sg in strategies.check(sym, full, d, now):
+                print(f"  PAPER {sg['code']} {'buy' if sg['side'] > 0 else 'sell'} {sg['time'][11:16]} entry {sg['entry']:.5g} "
+                      f"stop {sg['stop']:.5g} target {sg['target']} -> {strategies.outcome(sg, full, now)} | {sg['why']}")
+        except Exception as e:
+            print("  strategy check failed:", e)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import alerts, config as C, data, ict
+from . import alerts, config as C, data, ict, strategies
 
 STATE_DIR = Path(os.environ.get("STATE_DIR", "state"))
 FRESH = pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
@@ -143,6 +143,40 @@ def session_wrap(st, frames, ctxs, now, today):
             st["sent"][key] = now.isoformat()
 
 
+def paper_signals(st, frames, dailies, now):
+    """The four holdout-tested strategies: send fresh signals, then report results."""
+    paper = st.setdefault("paper", [])
+    known = {p["key"] for p in paper}
+    for sym, df in frames.items():
+        try:
+            sigs = strategies.check(sym, df, dailies.get(sym), now)
+        except Exception as e:
+            print(f"strategy check failed for {sym}: {e}")
+            continue
+        for sg in sigs:
+            if sg["key"] in known:
+                continue
+            if now - pd.Timestamp(sg["time"]) > strategies.FRESH:
+                print(f"late, not sent: {sg['key']} at {sg['time']}")
+                sg["late"] = True
+            elif not alerts.send(strategies.message(sg)):
+                continue
+            paper.append(sg)
+            known.add(sg["key"])
+    for sg in paper:
+        if sg.get("result") is not None or sg["symbol"] not in frames:
+            continue
+        res = strategies.outcome(sg, frames[sg["symbol"]], now)
+        if res:
+            sg["result"], sg["result_r"] = res
+            if not sg.get("late"):
+                icon = "✅" if res[1] > 0 else "❌" if res[1] < 0 else "➖"
+                alerts.send(f"{icon} Paper result: {sg['code']} {sg['symbol']} {'buy' if sg['side'] > 0 else 'sell'} "
+                            f"from {pd.Timestamp(sg['time']):%H:%M} NY: {res[0]}, {res[1]:+.2f}R.")
+    cutoff = (now - pd.Timedelta(days=60)).isoformat()
+    st["paper"] = [p for p in paper if p["time"] >= cutoff]
+
+
 def extra_mode(now) -> bool:
     return any(pd.Timestamp(a, tz=C.TZ) <= now <= pd.Timestamp(b, tz=C.TZ) for a, b in C.EXTRA_SESSIONS)
 
@@ -237,6 +271,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                    f"{'down' if u['side'] == 'sell' else 'up'} with a fair value gap. I'll send a full alert if it grades A.")
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
+    paper_signals(st, frames, dailies, now)
     track_alerts(st, ctxs, now)
     session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:
