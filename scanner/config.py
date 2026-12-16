@@ -45,7 +45,9 @@ BRIEFING_AT = "01:30"
 # Grading
 RISK_USD = 25.0                  # 0.5% of the $5k account
 MIN_TARGET = {"EURUSD": 0.0010, "GBPUSD": 0.0010, "XAUUSD": 5.0}   # target 1 at least 10 pips / $5 away [guess]
-SCORE_A = 2                      # confluences needed for an A (all hard rules must pass too) [tune]
-SCORE_A_PLUS = 4
+# Backtest Oct-Dec 2026 (7 weeks, 3 markets): score 2-3 lost, score 4+ won. Small sample, re-check monthly.
+SCORE_A = 4                      # confluences needed for an A (all hard rules must pass too)
+SCORE_A_PLUS = 5
+UNSCORED = ("Unicorn",)          # shown on alerts but not counted: no edge in the backtest yet
 SEND_GRADES = ("A+", "A")        # full alerts
 SEND_RISKY = True                # short warning for setups that look good but break 1-2 rules

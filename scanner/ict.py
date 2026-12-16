@@ -583,7 +583,7 @@ def _evaluate(ctx, symbol, cfg, direction, model, i, swept, adr, k, fvg, ref, pa
         if moved > 0.5 * abs(entry - t1[0]):
             warns.append("price already ran half way to target 1: the limit may never fill")
 
-    score = len(conf)
+    score = sum(1 for x in conf if not x.startswith(C.UNSCORED))
     if not fails:
         grade = "A+" if score >= C.SCORE_A_PLUS else "A" if score >= C.SCORE_A else "B"
     elif len(fails) <= 2 and rr is not None and rr >= 1.5 and score >= C.SCORE_A:
