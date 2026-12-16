@@ -73,6 +73,37 @@ def briefing(ctxs, now) -> str:
     return "\n".join(lines)
 
 
+def session_wrap(st, frames, ctxs, now, today):
+    """Once a killzone has ended, say what happened, so silence never looks like a broken bot."""
+    if now.day_of_week >= 5:
+        return
+    for kz, (a, b) in C.KILLZONES.items():
+        start = now.normalize() + pd.Timedelta(hours=int(a[:2]), minutes=int(a[3:]))
+        end = now.normalize() + pd.Timedelta(hours=int(b[:2]), minutes=int(b[3:]))
+        key = f"wrap|{today}|{kz}"
+        if not (end <= now < end + pd.Timedelta(hours=3)) or key in st["sent"]:
+            continue
+        counts = {}
+        for sym, df in frames.items():
+            p = C.SYMBOLS[sym]["smt"]
+            for s in ict.find_setups(sym, df[df.index < end], partner=frames.get(p) if p else None,
+                                     since=start, ctx=None):
+                if s.killzone == kz:
+                    counts[s.grade] = counts.get(s.grade, 0) + 1
+        a_n = counts.get("A+", 0) + counts.get("A", 0)
+        lines = [f"🕐 {kz} killzone finished ({a}-{b} NY)."]
+        if a_n:
+            lines.append(f"{a_n} A-grade setup(s) were alerted.")
+        else:
+            lines.append("No A-grade setups, so no trade alerts. Sitting out is part of the plan.")
+        other = ", ".join(f"{counts[g]} {g}" for g in ("B", "Risky") if counts.get(g))
+        if other:
+            lines.append(f"Lower-grade patterns seen and filtered out: {other}.")
+        lines.append("The bot is running normally.")
+        if alerts.send("\n".join(lines)):
+            st["sent"][key] = now.isoformat()
+
+
 def main(now: pd.Timestamp | None = None):
     now = now or pd.Timestamp.now(tz=C.TZ)
     st = load_state()
@@ -138,6 +169,7 @@ def main(now: pd.Timestamp | None = None):
                 continue
             if alerts.send(alerts.watch_message(w)):
                 st["sent"][k] = st["sent"][kz_key] = now.isoformat()
+    session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:
         st["chat_id"] = alerts._CHAT
     save_state(st, now)
