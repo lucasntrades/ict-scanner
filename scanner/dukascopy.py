@@ -54,8 +54,9 @@ def _day(symbol: str, day: pd.Timestamp, cache: str):
     n = len(data) // 24
     rec = np.frombuffer(data[: n * 24], dtype=np.dtype([("t", ">i4"), ("o", ">i4"), ("c", ">i4"), ("l", ">i4"), ("h", ">i4"), ("v", ">f4")]))
     p = POINT[symbol]
-    df = pd.DataFrame({"open": rec["o"] / p, "high": rec["h"] / p, "low": rec["l"] / p, "close": rec["c"] / p, "v": rec["v"]},
-                      index=pd.DatetimeIndex(day.tz_localize("UTC") + pd.to_timedelta(rec["t"], unit="s")))
+    col = lambda k: rec[k].astype(rec[k].dtype.newbyteorder("=")).astype("float64")
+    df = pd.DataFrame({"open": col("o") / p, "high": col("h") / p, "low": col("l") / p, "close": col("c") / p, "v": col("v")},
+                      index=pd.DatetimeIndex(day.tz_localize("UTC") + pd.to_timedelta(col("t").astype("int64"), unit="s")))
     return df[df.v > 0].drop(columns="v")  # zero-volume rows are filler (market closed)
 
 
