@@ -26,6 +26,9 @@ def main():
             print("killzone loop is switched off (config.KILLZONE_LOOP)")
             return
         end = killzone_end(now)
+        if run.extra_mode(now) or (end is not None and run.extra_mode(end - pd.Timedelta(minutes=10))):
+            print("the extra-aware session loop covers this killzone")
+            return
         if end is None or now.day_of_week >= 5:
             print("not in a killzone")
             return
