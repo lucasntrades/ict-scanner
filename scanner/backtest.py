@@ -40,20 +40,32 @@ def history(symbol, pages):
     return df[~df.index.duplicated()]
 
 
+SPREAD = {"EURUSD": 0.00008, "GBPUSD": 0.00012, "XAUUSD": 0.30}  # typical round-trip cost
+
+
+def net_r(s):
+    return s.result_r - SPREAD[s.symbol] / abs(s.stop - s.entry)
+
+
 def stats(rows, label):
     done = [s for s in rows if s.result in ("win", "loss", "time exit")]
     if not rows:
         return f"| {label} | 0 | | | | |"
     if not done:
         return f"| {label} | {len(rows)} | 0 | | | |"
-    r = [s.result_r for s in done]
+    r = [net_r(s) for s in done]
     wins = sum(1 for s in done if s.result == "win")
     return f"| {label} | {len(rows)} | {len(done)} | {wins / len(done):.0%} | {sum(r):+.1f} | {sum(r) / len(r):+.2f} |"
 
 
 def main():
     pages = int(os.environ.get("PAGES", "6"))
-    frames = {s: history(s, pages) for s in C.SYMBOLS}
+    if os.environ.get("SOURCE", "twelvedata") == "dukascopy":
+        from . import dukascopy
+        days = int(os.environ.get("DAYS", "400"))
+        frames = {s: dukascopy.history(s, days) for s in C.SYMBOLS}
+    else:
+        frames = {s: history(s, pages) for s in C.SYMBOLS}
     out = []
     allrows = []
     for sym, df in frames.items():
@@ -65,6 +77,7 @@ def main():
             ict.simulate(ctx, s)
             s._ctx = ctx
         allrows += setups
+    print("R figures are after spread (EURUSD 0.8 pip, GBPUSD 1.2 pips, gold $0.30).")
     hdr = ["| Group | Setups | Filled | Win rate | Total R | R per trade |", "|---|---|---|---|---|---|"]
     out.append("## By grade\n" + "\n".join(hdr))
     for g in ("A+", "A", "B", "Risky", "Skip"):
@@ -78,6 +91,12 @@ def main():
         out.append(stats([s for s in alerted if s.model == m], m))
     for kz in ("London", "NY AM"):
         out.append(stats([s for s in alerted if s.killzone == kz], kz))
+    out.append("\n## Alerted (A+/A) by quarter, and A+ only\n" + "\n".join(hdr))
+    for q in sorted({str(s.confirmed_at.to_period("Q")) for s in allrows}):
+        out.append(stats([s for s in alerted if str(s.confirmed_at.to_period("Q")) == q], f"A+/A {q}"))
+    for g in ("A+", "A", "B"):
+        for sym in C.SYMBOLS:
+            out.append(stats([s for s in allrows if s.grade == g and s.symbol == sym], f"{g} {sym}"))
     out.append("\n## Every setup with all hard rules passed (A+, A, B), by confluence\n" + "\n".join(hdr))
     passed = [s for s in allrows if s.grade in ("A+", "A", "B")]
     for cf in sorted({c.split(" (")[0] if c.startswith("entry") else c for s in allrows for c in s.confluences}):

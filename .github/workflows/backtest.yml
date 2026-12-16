@@ -4,13 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       pages:
-        description: "How many 5000-bar pages per market (6 = about 3.5 months)"
-        default: "6"
+        description: "Twelve Data: 5000-bar pages per market"
+        default: "3"
+      source:
+        description: "twelvedata or dukascopy"
+        default: "dukascopy"
+      days:
+        description: "Dukascopy: days of history"
+        default: "400"
 
 jobs:
   backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,10 +24,17 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: dukas_cache
+          key: dukas-${{ github.run_id }}
+          restore-keys: dukas-
       - name: Backtest
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           PAGES: ${{ inputs.pages }}
+          SOURCE: ${{ inputs.source }}
+          DAYS: ${{ inputs.days }}
         run: python -m scanner.backtest
       - uses: actions/upload-artifact@v4
         with:
