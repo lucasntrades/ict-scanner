@@ -53,7 +53,7 @@ def setup_message(s, news: list[dict]) -> str:
     if s.grade == "Risky":
         lines.append("Looks tradeable but breaks the rules above. Playbook says skip it, or trade it on demo only.")
     else:
-        lines.append("Check the chart before you trade. Max 2 losses today.")
+        lines.append("⚠️ Unproven: these rules lost money in a 13-month backtest. Use this for chart study, not as a trade signal.")
     return "\n".join(lines)
 
 

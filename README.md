@@ -22,6 +22,10 @@ A+ = 5+, A = 4 (alerted). B = fewer (not sent). Risky = looks good but breaks 1-
 Backtest, 25 Oct to 16 Dec 2026 (all Twelve Data's free tier serves), no spread or news filter: A+/A setups
 19 found, 8 filled, +11.2R. B setups lost (-6.5R on 32 fills), Risky lost (-8.8R on 41). Far too small a sample to trust yet.
 
+**13-month backtest (Dukascopy, Nov 2025 to Dec 2026, after spread): A+/A setups LOST** -48R over 165 filled
+trades (13% win rate), on every market. More confluences did not help. Treat alerts as chart-study prompts, not signals,
+until a variant passes an out-of-sample test.
+
 **Rules** are in `scanner/config.py` and `scanner/ict.py`, following playbook v1. Values marked [guess] are for tuning.
 
 **Not automated yet:** spotting the original consolidation and re-accumulation ranges (playbook step 5). Check those on the chart.
