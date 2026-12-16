@@ -25,8 +25,23 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: dukas_cache
-          key: dukas-${{ github.run_id }}
-          restore-keys: dukas-
+          key: dukas-4-none
+          restore-keys: dukas-4
+      - uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dukas-EURUSD-none
+          restore-keys: dukas-EURUSD-
+      - uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dukas-GBPUSD-none
+          restore-keys: dukas-GBPUSD-
+      - uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dukas-XAUUSD-none
+          restore-keys: dukas-XAUUSD-
       - name: Research
         env:
           DAYS: ${{ inputs.days }}

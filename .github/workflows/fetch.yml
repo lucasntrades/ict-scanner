@@ -1,0 +1,40 @@
+name: Fetch history
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        default: "1100"
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        symbol: [EURUSD, GBPUSD, XAUUSD]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dukas-4-none
+          restore-keys: dukas-4
+      - name: Fetch
+        env:
+          SYMBOL: ${{ matrix.symbol }}
+          DAYS: ${{ inputs.days }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -m scanner.fetch
+          find dukas_cache -name '*.bi5' ! -name '${{ matrix.symbol }}_*' -delete
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: dukas_cache
+          key: dukas-${{ matrix.symbol }}-${{ github.run_id }}
