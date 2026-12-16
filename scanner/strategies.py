@@ -35,11 +35,18 @@ def context(df5, daily_td, today):
     out = {}
     d5 = _daily(df5)
     prior = d5[d5.index < today]
-    if len(prior) >= 15:
-        pc = prior.close.shift(1)
-        tr = pd.concat([prior.high - prior.low, (prior.high - pc).abs(), (prior.low - pc).abs()], axis=1).max(axis=1)
-        out["atr"] = float(tr.tail(14).mean())
+    out["days_5m"] = len(prior)
+    if len(prior):
         out["pdh"], out["pdl"] = float(prior.high.iloc[-1]), float(prior.low.iloc[-1])
+
+    def _atr(d):
+        pc = d.close.shift(1)
+        tr = pd.concat([d.high - d.low, (d.high - pc).abs(), (d.low - pc).abs()], axis=1).max(axis=1)
+        return float(tr.tail(14).mean())
+    if len(prior) >= 15:
+        out["atr"] = _atr(prior)
+    elif daily_td is not None and len(daily_td[daily_td.index < today]) >= 15:
+        out["atr"] = _atr(daily_td[daily_td.index < today])
     if daily_td is not None and len(daily_td):
         dd = daily_td[daily_td.index < today]
         if len(dd) >= 50:
