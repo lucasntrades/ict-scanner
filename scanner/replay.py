@@ -13,7 +13,7 @@ from . import alerts, data, ict
 
 
 def run(symbol, df, partner=None, show_all=False, quiet=False):
-    ctx = ict.Context(df)
+    ctx = ict.Context(df, symbol=symbol)
     setups = ict.find_setups(symbol, df, partner=partner, ctx=ctx)
     rows = []
     for s in setups:

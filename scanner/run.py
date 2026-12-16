@@ -104,9 +104,17 @@ def session_wrap(st, frames, ctxs, now, today):
             st["sent"][key] = now.isoformat()
 
 
-def main(now: pd.Timestamp | None = None):
+def extra_mode(now) -> bool:
+    return any(pd.Timestamp(a, tz=C.TZ) <= now <= pd.Timestamp(b, tz=C.TZ) for a, b in C.EXTRA_SESSIONS)
+
+
+def main(now: pd.Timestamp | None = None, st: dict | None = None):
     now = now or pd.Timestamp.now(tz=C.TZ)
-    st = load_state()
+    extra = extra_mode(now)
+    if extra and os.environ.get("LOOP") != "1" and os.environ.get("GITHUB_ACTIONS"):
+        print("extra-aware session loop is handling this window")
+        return 0
+    st = st if st is not None else load_state()
     # Telegram only keeps the "hi" message for 24 hours, so remember the chat once found
     if st.get("chat_id") and not os.environ.get("TELEGRAM_CHAT_ID"):
         alerts._CHAT = st["chat_id"]
@@ -127,7 +135,7 @@ def main(now: pd.Timestamp | None = None):
     dailies = {sym: daily_history(sym, st, today) for sym in frames}
     st["daily_fetched"] = today
     for sym, df in frames.items():
-        ctxs[sym] = ict.Context(df, dailies.get(sym))
+        ctxs[sym] = ict.Context(df, dailies.get(sym), sym)
 
     events = data.news_events()
 
@@ -150,8 +158,9 @@ def main(now: pd.Timestamp | None = None):
             if news and s.grade in ("A+", "A"):
                 s.reasons.append("red-folder news inside the trade window")
                 s.grade, s.valid = "Risky", False
-            if s.grade in C.SEND_GRADES or (C.SEND_RISKY and s.grade == "Risky"):
-                if s.grade == "Risky":
+            grades = C.SEND_GRADES + (("B",) if extra else ())
+            if s.grade in grades or (C.SEND_RISKY and s.grade == "Risky"):
+                if s.grade == "Risky" and not extra:
                     # at most one risky warning per market per killzone
                     rk = f"riskykz|{sym}|{today}|{s.killzone}"
                     if rk in st["sent"]:
@@ -159,16 +168,29 @@ def main(now: pd.Timestamp | None = None):
                     st["sent"][rk] = now.isoformat()
                 if alerts.send(alerts.setup_message(s, news)):
                     st["sent"][s.key()] = now.isoformat()
-        for w in ict.recent_sweeps(sym, ctx, len(df), bars=4):
+        for w in ict.recent_sweeps(sym, ctx, len(df), bars=4, major_only=not extra):
             k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
             if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:
                 continue
             # one watch alert per symbol/direction per killzone
             kz_key = f"watchkz|{sym}|{w['direction']}|{today}|{w['killzone']}"
-            if kz_key in st["sent"]:
+            if kz_key in st["sent"] and not extra:
                 continue
             if alerts.send(alerts.watch_message(w)):
                 st["sent"][k] = st["sent"][kz_key] = now.isoformat()
+    for u in ict.USER_LEVELS:
+        df = frames.get(u["symbol"])
+        if df is None:
+            continue
+        key = f"userlevel|{u['symbol']}|{u['price']}|{today}"
+        recent = df[df.index >= now - pd.Timedelta(minutes=20)]
+        hit = (recent.high.max() >= u["price"]) if u["side"] == "sell" else (recent.low.min() <= u["price"])
+        if len(recent) and hit and key not in st["sent"]:
+            msg = (f"📍 {u['symbol']} hit your level {alerts.fmt(u['symbol'], u['price'])} ({u['side']} idea"
+                   + (f", {u['note']}" if u.get("note") else "") + ").\nNow watch for a 5-minute structure shift "
+                   f"{'down' if u['side'] == 'sell' else 'up'} with a fair value gap. I'll send a full alert if it grades A.")
+            if alerts.send(msg):
+                st["sent"][key] = now.isoformat()
     session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:
         st["chat_id"] = alerts._CHAT

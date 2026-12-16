@@ -51,3 +51,8 @@ SCORE_A_PLUS = 5
 UNSCORED = ("Unicorn",)          # shown on alerts but not counted: no edge in the backtest yet
 SEND_GRADES = ("A+", "A")        # full alerts
 SEND_RISKY = True                # short warning for setups that look good but break 1-2 rules
+
+# Extra-aware sessions (New York time): check every 3 minutes, also send B-grade setups and every
+# qualifying sweep, no cap on risky warnings. Lucas asked for this for NY AM on 16 Dec 2026.
+EXTRA_SESSIONS = [("2026-12-16 06:55", "2026-12-16 11:05")]
+LOOP_SECONDS = 180

@@ -58,7 +58,7 @@ def main():
     allrows = []
     for sym, df in frames.items():
         print(f"{sym}: {len(df)} bars {df.index.min():%Y-%m-%d} to {df.index.max():%Y-%m-%d}", flush=True)
-        ctx = ict.Context(df)
+        ctx = ict.Context(df, symbol=sym)
         p = C.SYMBOLS[sym]["smt"]
         setups = ict.find_setups(sym, df, partner=frames.get(p) if p else None, ctx=ctx)
         for s in setups:

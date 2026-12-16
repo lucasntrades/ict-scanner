@@ -141,10 +141,24 @@ class Setup:
 
 # ---------------------------------------------------------------- context per trading day
 
+def _load_user_levels():
+    import json, os
+    p = os.environ.get("LEVELS_FILE", "levels.json")
+    try:
+        with open(p) as fh:
+            return json.load(fh)
+    except Exception:
+        return []
+
+
+USER_LEVELS = _load_user_levels()
+
+
 class Context:
     """Precomputed levels and HTF arrays for one symbol."""
 
-    def __init__(self, df5: pd.DataFrame, daily_ext: pd.DataFrame | None = None):
+    def __init__(self, df5: pd.DataFrame, daily_ext: pd.DataFrame | None = None, symbol: str | None = None):
+        self.symbol = symbol
         self.df = df5
         self.h = df5["high"].to_numpy()
         self.l = df5["low"].to_numpy()
@@ -250,6 +264,15 @@ class Context:
             s = self.df[(self.idx >= a) & (self.idx < b)]
             if len(s) >= 6:
                 lv += [Level(f"{name} high", s.high.max(), "BSL", b), Level(f"{name} low", s.low.min(), "SSL", b)]
+        # Lucas's own marked levels (levels.json): a sell level is buy-side liquidity above, a buy level sell-side below
+        for u in USER_LEVELS:
+            if u["symbol"] != self.symbol:
+                continue
+            exp = pd.Timestamp(u.get("expires", "2100-01-01")).tz_localize(C.TZ) if "expires" in u else None
+            if exp is not None and day_start > exp:
+                continue
+            side = "BSL" if u["side"] == "sell" else "SSL"
+            lv.append(Level(f"your level {u.get('note', '')}".strip(), float(u["price"]), side, day_start, True))
         self._day_cache[td] = (lv, adr)
         return lv, adr
 
@@ -373,7 +396,7 @@ SCAN_FROM, SCAN_TO = "01:00", "16:00"   # look for setups London to NY PM; outsi
 def find_setups(symbol: str, df5: pd.DataFrame, daily_ext: pd.DataFrame | None = None,
                 partner: pd.DataFrame | None = None, since: pd.Timestamp | None = None,
                 ctx: Context | None = None) -> list[Setup]:
-    ctx = ctx or Context(df5, daily_ext)
+    ctx = ctx or Context(df5, daily_ext, symbol)
     cfg = C.SYMBOLS[symbol]
     n = len(df5)
     found: dict[str, Setup] = {}
@@ -476,7 +499,7 @@ def _silver_bullet(ctx: Context, symbol, cfg, i, direction, partner):
     return None
 
 
-STRONG_LEVELS = ("previous week", "IPDA", "daily swing", "daily", "4H")
+STRONG_LEVELS = ("previous week", "IPDA", "daily swing", "daily", "4H", "your level")
 GRADE_RANK = {"A+": 0, "A": 1, "B": 2, "Risky": 3, "Skip": 4}
 
 
@@ -607,7 +630,7 @@ def _evaluate(ctx, symbol, cfg, direction, model, i, swept, adr, k, fvg, ref, pa
 
 # ---------------------------------------------------------------- watch list (sweep seen, no MSS yet)
 
-def recent_sweeps(symbol: str, ctx: Context, now_pos: int, bars: int = 6):
+def recent_sweeps(symbol: str, ctx: Context, now_pos: int, bars: int = 6, major_only: bool = True):
     """Qualifying sweeps in the last `bars` bars that pass the bias check. Used for early 'watch' alerts."""
     out = []
     for i in range(max(25, now_pos - bars), now_pos):
@@ -628,7 +651,7 @@ def recent_sweeps(symbol: str, ctx: Context, now_pos: int, bars: int = 6):
             extreme = float(ctx.h[i:now_pos].max() if sell else ctx.l[i:now_pos].min())
             ok, info, _ = bias_check(ctx, ts, direction, extreme, float(ctx.c[i]), swept)
             major = any(x.name.startswith(STRONG_LEVELS) for x in swept) or (info["htf"] or "").startswith(STRONG_LEVELS)
-            if ok and major:
+            if ok and (major or not major_only):
                 out.append(dict(symbol=symbol, direction=direction, killzone=kz, time=ts,
                                 swept=sorted({x.name for x in swept}), extreme=extreme, **info))
     return out
