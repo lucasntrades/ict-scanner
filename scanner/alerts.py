@@ -93,7 +93,7 @@ def _discover_chat(token: str) -> str | None:
             for key in ("message", "edited_message", "channel_post", "my_chat_member"):
                 chat = (u.get(key) or {}).get("chat", {})
                 if chat.get("id"):
-                    print(f"Sending to chat {chat.get('username') or chat.get('title') or chat['id']}")
+                    print("Telegram chat found")
                     return str(chat["id"])
     except Exception as e:
         print(f"Telegram chat lookup failed: {e}")
@@ -127,12 +127,13 @@ def send(text: str) -> bool:
 def call(text: str) -> bool:
     """Ring Lucas's phone with a free Telegram voice call (CallMeBot) that reads `text` aloud.
 
-    Off unless CALLMEBOT_USER (env/secret) or config.CALL_USER is set to his Telegram @username.
+    Off unless the CALLMEBOT_USER GitHub secret holds his Telegram @username. The repo is PUBLIC,
+    so the username must never be written into code or config, and is never printed to the logs.
     He must first send /start to @CallMeBot_txtbot in Telegram once. Free shared bot: max 256
     characters, about 30 seconds, and a text copy arrives in Telegram if the call is missed.
     Never put money amounts or personal details in `text`: it goes to a third-party service.
     """
-    user = (os.environ.get("CALLMEBOT_USER") or getattr(C, "CALL_USER", "") or "").strip()
+    user = (os.environ.get("CALLMEBOT_USER") or "").strip()
     if not user:
         return False
     if not user.startswith(("@", "+")):
@@ -141,7 +142,7 @@ def call(text: str) -> bool:
     try:
         with urllib.request.urlopen(f"https://api.callmebot.com/start.php?{q}", timeout=60) as r:
             body = r.read().decode(errors="replace")
-        print(f"call to {user}: {body[:200]}")
+        print("call placed" if "error" not in body.lower() else "call service returned an error")
         return r.status == 200
     except Exception as e:  # never crash the scan because a call failed
         print(f"call failed: {e}")
