@@ -12,6 +12,9 @@ on:
       module:
         description: "Test module: widen or s3exits"
         default: "widen"
+      grid_run:
+        description: "select2: also use grid results from this earlier run id"
+        default: ""
       from_run:
         description: "Skip fetching and test the data saved by this earlier run id"
         default: ""
@@ -66,7 +69,7 @@ jobs:
 
   test:
     needs: fetch
-    if: ${{ always() && inputs.module != 'search3' }}
+    if: ${{ always() && inputs.module != 'search3' && inputs.module != 'select2' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -93,7 +96,7 @@ jobs:
           path: results/
 
   grid:
-    if: ${{ inputs.module == 'search3' }}
+    if: ${{ inputs.module == 'search3' || inputs.module == 'select2' }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
@@ -157,4 +160,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: search3
+          path: results/
+
+  select2:
+    needs: grid
+    if: ${{ always() && inputs.module == 'select2' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: grid/this
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: grid/earlier
+          run-id: ${{ inputs.grid_run }}
+          github-token: ${{ github.token }}
+      - name: Select (round 9)
+        env:
+          MODE: select2
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.search3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: search4
           path: results/
