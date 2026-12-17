@@ -22,7 +22,7 @@ def pips(symbol: str, a: float, b: float) -> str:
 GRADE_ICON = {"A+": "🟢🟢 A+", "A": "🟢 A", "B": "🟡 B", "Risky": "⚠️ RISKY", "Skip": "⛔"}
 
 
-def setup_message(s, news: list[dict]) -> str:
+def setup_message(s, news: list[dict], price: float | None = None) -> str:
     import pandas as pd
     f = lambda x: fmt(s.symbol, x)
     side = "SELL" if s.direction == "sell" else "BUY"
@@ -32,6 +32,9 @@ def setup_message(s, news: list[dict]) -> str:
         f"{s.model} · {s.killzone} · confirmed {s.confirmed_at:%H:%M} NY",
         "",
         f"Entry: {side.lower()} limit {f(s.entry)} (FVG {f(s.fvg[0])} to {f(s.fvg[1])})",
+        *([f"Price now {f(price)}: it must pull back {('$' + format(abs(price - s.entry), '.2f')) if s.symbol == 'XAUUSD' else pips(s.symbol, price, s.entry) + ' pips'} to fill. Place the limit "
+           f"order now. If price never comes back, there's no trade (not a loss). Don't chase: market entries "
+           f"tested worse."] if price is not None and (price - s.entry) * (1 if s.direction == "buy" else -1) > 0 else []),
         f"Stop: {f(s.stop)} ({pips(s.symbol, s.entry, s.stop)} pips) · size {s.lots:.2f} lots for $25 risk",
         f"Target 1: {f(s.t1)} {s.t1_name or ''} ({s.rr:.1f}R)" if s.rr else "Target 1: none",
         f"Target 2: {f(s.t2)} {s.t2_name or ''}",

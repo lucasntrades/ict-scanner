@@ -251,7 +251,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                     if rk in st["sent"]:
                         continue
                     st["sent"][rk] = now.isoformat()
-                if alerts.send(alerts.setup_message(s, news)):
+                if alerts.send(alerts.setup_message(s, news, float(df.close.iloc[-1]))):
                     st["sent"][s.key()] = now.isoformat()
                     st.setdefault("alerts", []).append(dict(
                         key=s.key(), symbol=sym, direction=s.direction, grade=s.grade, model=s.model,
