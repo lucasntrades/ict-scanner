@@ -31,3 +31,14 @@ def test_s3_fires_on_down_day_and_tracks():
     assert s3 and s3[0]["side"] == -1 and s3[0]["stop"] > s3[0]["entry"]
     assert "PAPER" in strategies.message(s3[0])
     assert strategies.outcome(s3[0], df, now) is None  # still open before 16:00
+
+
+def test_gold_core_tag_and_no_fx_impulse():
+    sig = dict(code="S3", symbol="XAUUSD", side=-1, entry=3700.0, stop=3705.0, target=None,
+               time="2026-12-16 08:00-05:00", exit="2026-12-16 16:00-05:00", why="test")
+    assert "GOLD CORE" in strategies.message(sig)
+    fx = dict(sig, code="S1", symbol="GBPUSD", entry=1.27, stop=1.268)
+    assert "WATCH ONLY" in strategies.message(fx)
+    df, daily = _frame()
+    now = pd.Timestamp("2026-12-16 09:00", tz="America/New_York")
+    assert not [s for s in strategies.check("EURUSD", df / 2000, daily / 2000, now) if s["code"] == "S4"]

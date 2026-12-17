@@ -6,6 +6,10 @@ S3 Gold momentum at 08:00 (vs 17:00 open), trend MA50, stop 0.5 ATR, exit 16:00 
 S4 15-min impulse >= 0.12 ATR closing beyond yesterday's high/low, trend MA20,
    02:00-11:00, stop = far end of the impulse, target 2R, exit 16:00            all three
 Alerts are labelled PAPER until a forward test proves them live.
+
+17 Dec 2026 cost stress test (scanner/costs.py): the gold versions keep their edge with Maven commission,
+slippage and 2x spreads, so gold (S3, S2, S4 on XAUUSD) is the CORE. S4 on EURUSD/GBPUSD lost at 2x spreads
+and is switched off. S1 and S2 on EURUSD/GBPUSD stay as WATCH-ONLY until real Match-Trader spreads are known.
 """
 from __future__ import annotations
 
@@ -16,6 +20,11 @@ from . import config as C
 from .ict import trading_date
 
 FRESH = pd.Timedelta(minutes=30)   # don't alert a signal older than this
+S4_SYMBOLS = ("XAUUSD",)            # EURUSD/GBPUSD S4 dropped: no edge once real costs are charged
+
+# Average R per trade over 3 years with realistic costs (spread + Maven commission + slippage), cost test 17 Dec
+TESTED = {("S1", "EURUSD"): 0.12, ("S1", "GBPUSD"): 0.12, ("S2", "GBPUSD"): 0.15, ("S2", "XAUUSD"): 0.17,
+          ("S3", "XAUUSD"): 0.13, ("S4", "XAUUSD"): 0.12}
 
 
 def _t(day, hhmm, prev=False):
@@ -106,7 +115,7 @@ def check(sym, df, daily_td, now):
                 out.append(_sig("S3", sym, side, t8, e, e - side * 0.5 * ctx["atr"], None, _t(day, "16:00"),
                                 f"gold is {'up' if side > 0 else 'down'} {abs(mv):.2f} since 17:00 yesterday, "
                                 f"with the 50-day trend"))
-    if ctx.get("ma20") and ctx.get("atr") and "pdh" in ctx:
+    if sym in S4_SYMBOLS and ctx.get("ma20") and ctx.get("atr") and "pdh" in ctx:
         w = df[(df.index >= _t(day, "02:00")) & (df.index < _t(day, "11:00"))]
         full = df[df.index >= _t(day, "17:00", True)]
         for t, bar in w.iterrows():
@@ -159,8 +168,13 @@ def message(sig):
     from .alerts import fmt
     sym, side = sig["symbol"], sig["side"]
     tgt = f"Target: {fmt(sym, sig['target'])} (2R)" if sig["target"] else f"No target: close at {pd.Timestamp(sig['exit']):%H:%M} NY"
-    return (f"📈 PAPER signal · {sig['code']} {NAMES[sig['code']]}\n"
+    core = sym == "XAUUSD"
+    tag = "🥇 GOLD CORE" if core else "👀 WATCH ONLY"
+    r = TESTED.get((sig["code"], sym), 0.0)
+    note = (f"Tested 3 years with full costs: {r:+.2f}R a trade, holds up with double spreads." if core else
+            f"Tested 3 years: {r:+.2f}R a trade, but almost nothing is left if spreads are double what we assumed.")
+    return (f"📈 PAPER signal · {tag} · {sig['code']} {NAMES[sig['code']]}\n"
             f"{sym} {'BUY' if side > 0 else 'SELL'} at about {fmt(sym, sig['entry'])} ({pd.Timestamp(sig['time']):%H:%M} NY)\n"
             f"Stop: {fmt(sym, sig['stop'])}\n{tgt}\n"
             f"Why: {sig['why']}.\n"
-            f"Tested over 3 years (+0.08 to +0.19R a trade). Forward test: don't trade it with real money yet.")
+            f"{note}\nForward test: paper only, don't trade it with real money yet.")
