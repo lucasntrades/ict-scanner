@@ -122,3 +122,27 @@ def send(text: str) -> bool:
     except Exception as e:  # never crash the scan because an alert failed
         print(f"Telegram send failed: {e}")
         return False
+
+
+def call(text: str) -> bool:
+    """Ring Lucas's phone with a free Telegram voice call (CallMeBot) that reads `text` aloud.
+
+    Off unless CALLMEBOT_USER (env/secret) or config.CALL_USER is set to his Telegram @username.
+    He must first send /start to @CallMeBot_txtbot in Telegram once. Free shared bot: max 256
+    characters, about 30 seconds, and a text copy arrives in Telegram if the call is missed.
+    Never put money amounts or personal details in `text`: it goes to a third-party service.
+    """
+    user = (os.environ.get("CALLMEBOT_USER") or getattr(C, "CALL_USER", "") or "").strip()
+    if not user:
+        return False
+    if not user.startswith(("@", "+")):
+        user = "@" + user
+    q = urllib.parse.urlencode({"user": user, "text": text[:250], "lang": "en-GB-Standard-B", "rpt": "2", "cc": "missed"})
+    try:
+        with urllib.request.urlopen(f"https://api.callmebot.com/start.php?{q}", timeout=60) as r:
+            body = r.read().decode(errors="replace")
+        print(f"call to {user}: {body[:200]}")
+        return r.status == 200
+    except Exception as e:  # never crash the scan because a call failed
+        print(f"call failed: {e}")
+        return False
