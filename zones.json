@@ -1,0 +1,5 @@
+[
+ {"name": "Lucas GBPUSD 1h FVG reversal", "symbol": "GBPUSD", "side": "sell",
+  "trigger": 1.2800, "confirm_below": 1.2785, "invalid_above": 1.2826, "target": 1.2735,
+  "after": "2026-12-17 07:02", "expires": "2026-12-17 11:00"}
+]

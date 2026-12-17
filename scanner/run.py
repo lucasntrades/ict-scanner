@@ -143,6 +143,59 @@ def session_wrap(st, frames, ctxs, now, today):
             st["sent"][key] = now.isoformat()
 
 
+def zone_watch(st, frames, now):
+    """Lucas's reversal zones (zones.json): after `after`, price trades into `trigger`, then a 5-min candle
+    closes back beyond `confirm_below` -> alert with entry/stop/target. A 5-min close past `invalid_above` kills it."""
+    p = Path("zones.json")
+    if not p.exists():
+        return
+    try:
+        zones = json.loads(p.read_text())
+    except Exception as e:
+        print(f"zones.json unreadable: {e}")
+        return
+    for z in zones:
+        df = frames.get(z["symbol"])
+        a, b = pd.Timestamp(z["after"], tz=C.TZ), pd.Timestamp(z["expires"], tz=C.TZ)
+        if df is None or not (a <= now <= b):
+            continue
+        sym, sell = z["symbol"], z["side"] == "sell"
+        key = f"zone|{z['name']}|{z['after']}"
+        if key in st["sent"]:
+            continue
+        w = df[df.index >= a]
+        sgn = 1 if sell else -1
+        touched = None
+        for t, bar in w.iterrows():
+            if sgn * (bar.close - z["invalid_above"]) > 0:
+                if alerts.send(f"❌ {z['name']}: a 5-min candle closed {'above' if sell else 'below'} "
+                               f"{alerts.fmt(sym, z['invalid_above'])} at {t:%H:%M} NY. The idea is dead, don't take it."):
+                    st["sent"][key] = now.isoformat()
+                break
+            if touched is None and ((bar.high >= z["trigger"]) if sell else (bar.low <= z["trigger"])):
+                touched = t
+            if touched is not None and t > touched - pd.Timedelta(minutes=1) and sgn * (z["confirm_below"] - bar.close) > 0:
+                if now - t > pd.Timedelta(minutes=20):
+                    st["sent"][key] = now.isoformat()
+                    break
+                ext = w[w.index <= t].high.max() if sell else w[w.index <= t].low.min()
+                pip = C.SYMBOLS[sym]["pip"]
+                stop = ext + sgn * 3 * pip
+                entry = bar.close
+                risk_p = abs(stop - entry) / pip
+                rr = abs(entry - z["target"]) / abs(stop - entry)
+                lots = 25 / (risk_p * 10) if risk_p else 0
+                f = lambda x: alerts.fmt(sym, x)
+                msg = (f"🎯 {z['name']}: REVERSAL CONFIRMED\n"
+                       f"Price reached {f(z['trigger'])}, then the {t:%H:%M} NY 5-min candle closed back below {f(z['confirm_below'])}.\n"
+                       f"{'SELL' if sell else 'BUY'} around {f(entry)}\nStop: {f(stop)} (above the spike high {f(ext)}, {risk_p:.1f} pips)\n"
+                       f"Target: {f(z['target'])} ({rr:.1f}R)\nSize for $25 risk: {lots:.2f} lots\n"
+                       f"Your own idea, not a tested strategy. Check the chart first.")
+                if alerts.send(msg):
+                    st["sent"][key] = now.isoformat()
+                break
+
+
 def paper_signals(st, frames, dailies, now):
     """The four holdout-tested strategies: send fresh signals, then report results."""
     paper = st.setdefault("paper", [])
@@ -281,6 +334,10 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
     paper_signals(st, frames, dailies, now)
+    try:
+        zone_watch(st, frames, now)
+    except Exception as e:
+        print(f"zone watch failed: {e}")
     track_alerts(st, ctxs, now)
     session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:
