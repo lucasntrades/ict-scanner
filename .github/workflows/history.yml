@@ -3,15 +3,15 @@ name: Long history test
 # Round 6 (scanner/widen.py): fetch 2016-2026 Dukascopy data, one job per market-year, then test the
 # frozen S1-S4 rules on it. Separate from the live workflows and from the dukas-* research caches.
 on:
-  push:   # runs once from this research branch; main and the live workflows are untouched
-    branches: [claude/project-thread-byhg5r]
-    paths: [.github/workflows/history.yml]
   workflow_dispatch:
     inputs:
       symbols:
         default: '["EURUSD","GBPUSD","XAUUSD","USDJPY","AUDUSD","USDCAD","EURJPY","GBPJPY"]'
       years:
         default: '[2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]'
+      module:
+        description: "Test module: widen or s3exits"
+        default: "widen"
       from_run:
         description: "Skip fetching and test the data saved by this earlier run id"
         default: ""
@@ -86,8 +86,8 @@ jobs:
         env:
           MODE: test
           PYTHONUNBUFFERED: "1"
-        run: python -m scanner.widen
+        run: python -m scanner.${{ inputs.module || 'widen' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: widen
+          name: ${{ inputs.module || 'widen' }}
           path: results/
