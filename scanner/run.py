@@ -161,6 +161,9 @@ def paper_signals(st, frames, dailies, now):
                 sg["late"] = True
             elif not alerts.send(strategies.message(sg)):
                 continue
+            elif C.CALL_ON_SIGNAL:
+                alerts.call(f"Jarvis here. Paper signal. {sg['symbol'][:3]} {sg['symbol'][3:]}, "
+                            f"{'buy' if sg['side'] > 0 else 'sell'}, strategy {sg['code']}. Check Telegram.")
             paper.append(sg)
             known.add(sg["key"])
     for sg in paper:
@@ -201,6 +204,8 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     if os.environ.get("SEND_TEST") == "1":
         ok = alerts.send(f"✅ ICT scanner connected ({now:%H:%M} NY). Watching EURUSD, GBPUSD and XAUUSD.")
         print("test message sent" if ok else "test message FAILED")
+        if alerts.call("Jarvis here. This is a test call from your trading bot. Calls are working."):
+            print("test call placed")
     today = str(ict.trading_date(pd.DatetimeIndex([now]))[0].date())
     if now.day_of_week == 5 or (now.day_of_week == 4 and now.hour >= 17) or (now.day_of_week == 6 and now.hour < 17):
         print("market closed")
