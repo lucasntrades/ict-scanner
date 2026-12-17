@@ -3,6 +3,9 @@ name: Long history test
 # Round 6 (scanner/widen.py): fetch 2016-2026 Dukascopy data, one job per market-year, then test the
 # frozen S1-S4 rules on it. Separate from the live workflows and from the dukas-* research caches.
 on:
+  push:   # runs once from this research branch; main and the live workflows are untouched
+    branches: [claude/project-thread-byhg5r]
+    paths: [.github/workflows/history.yml]
   workflow_dispatch:
     inputs:
       symbols:
@@ -15,15 +18,15 @@ on:
 
 jobs:
   fetch:
-    if: inputs.from_run == ''
+    if: ${{ !inputs.from_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
-        symbol: ${{ fromJSON(inputs.symbols) }}
-        year: ${{ fromJSON(inputs.years) }}
+        symbol: ${{ fromJSON(inputs.symbols || '["EURUSD","GBPUSD","XAUUSD","USDJPY","AUDUSD","USDCAD","EURJPY","GBPJPY"]') }}
+        year: ${{ fromJSON(inputs.years || '[2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
