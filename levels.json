@@ -1,1 +1,4 @@
-[]
+[
+ {"symbol": "GBPUSD", "price": 1.2785, "side": "sell", "note": "price entered your 1h FVG (1.2785-1.2811)", "expires": "2026-12-17 17:00"},
+ {"symbol": "GBPUSD", "price": 1.2800, "side": "sell", "note": "your entry 1.2800, stop 1.2826, target 1.2735", "expires": "2026-12-17 17:00"}
+]
