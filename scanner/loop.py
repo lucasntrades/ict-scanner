@@ -41,7 +41,7 @@ def main():
     st = run.load_state()
     print(f"looping until {end}")
     alerts._CHAT = alerts._CHAT or st.get("chat_id")
-    alerts.send(f"👀 Extra-aware mode is on for NY AM until {end:%H:%M} NY. Checking every 3 minutes. "
+    alerts.send(f"👀 Extra-aware mode is on for NY AM until {end:%H:%M} NY. Checking 20 seconds after every 5-minute candle closes. "
                 "You'll also get B-grade setups and every sweep at a level, each labelled with its grade.")
     _loop(st, end)
 
@@ -53,7 +53,14 @@ def _loop(st, end):
             run.main(st=st)
         except Exception as e:  # keep watching even if one scan fails
             print(f"scan failed: {e}")
-        time.sleep(max(10, C.LOOP_SECONDS - (time.time() - t0)))
+        time.sleep(_until_next_close())
+
+
+def _until_next_close(offset=C.CLOSE_OFFSET_S):
+    """Seconds until just after the next 5-minute candle closes, so a signal is seen ~20 s after it forms."""
+    now = time.time()
+    nxt = (now // 300 + 1) * 300 + offset
+    return max(5, nxt - now)
 
 
 if __name__ == "__main__":

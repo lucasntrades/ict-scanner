@@ -56,6 +56,7 @@ SEND_RISKY = True                # short warning for setups that look good but b
 # qualifying sweep, no cap on risky warnings. Lucas asked for this for NY AM on 16 Dec 2026.
 EXTRA_SESSIONS = [("2026-12-16 06:55", "2026-12-16 11:05")]
 LOOP_SECONDS = 180
+CLOSE_OFFSET_S = 20   # loops wake 20 s after every 5-min candle close (signals only form on closes)
 # 3-minute loops (NY time). London loop runs to 07:00 so S4 signals between the sessions aren't missed.
 # About 600 Twelve Data credits a day (limit 800).
 LOOP_WINDOWS = {"London": ("02:00", "07:00"), "NY AM": ("07:00", "11:00")}
