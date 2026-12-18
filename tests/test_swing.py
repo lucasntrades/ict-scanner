@@ -12,7 +12,7 @@ def _m5(start, n, f):
     return pd.DataFrame({"open": x, "high": x + 0.5, "low": x - 0.5, "close": x}, index=idx)
 
 
-def _daily(n=150, base=2000.0, step=1.0):
+def _daily(n=260, base=2000.0, step=1.0):
     idx = pd.date_range(end="2026-12-14", periods=n, freq="B")
     c = base + step * np.arange(n)
     return pd.DataFrame({"open": c, "high": c + 10, "low": c - 10, "close": c}, index=idx)

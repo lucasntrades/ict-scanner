@@ -5,7 +5,8 @@ A1 Gold weekly breakout: Mon-Wed, first 1h close above last week's high -> buy, 
 A2 Gold 20-day breakout: daily close above the prior 20-day high -> buy, stop 2 x ATR20, trail 2 x ATR under the
    highest high, max 20 days.
 A3 Gold trend dip: close > SMA100, SMA20 > SMA100, RSI(2) < 10 -> buy, stop 2.5 x ATR20, target 3R, max 10 days.
-B  Index weekly-low stop-run: Mon-Wed, price dips below last week's low (by at most 1 x ATR20) and a 1h candle
+   A1 only when gold closed above its 200-day average (round 12).
+B  Index weekly-low stop-run (only above the 200-day average, round 12): Mon-Wed, price dips below last week's low (by at most 1 x ATR20) and a 1h candle
    closes back above it -> buy, stop = dip low - 0.1 x ATR20, exit Fri 15:00 NY.
    Twelve Data's free plan has no index CFDs, so US500 and US100 are read from SPY and QQQ (US cash hours only)
    and the stop is given as a % distance to copy onto the CFD chart. DAX has no free feed: a Monday reminder.
@@ -20,9 +21,9 @@ from . import config as C
 ROLL = pd.Timedelta(hours=7)          # forex week/day starts 17:00 NY
 MEL = "Australia/Melbourne"
 PROXY = {"US500": "SPY", "US100": "QQQ"}
-TESTED = {"A1": "+0.25R a trade (gold, 2016-2026, 227 trades)", "A2": "+0.40R a trade (gold, 2016-2026, 72 trades)",
+TESTED = {"A1": "+0.34R a trade (gold, 2019-2026, with the 200-day filter)", "A2": "+0.40R a trade (gold, 2016-2026, 72 trades)",
           "A3": "+0.15R a trade (gold, 2016-2026, 122 trades)",
-          "B": "+0.46R a trade on US500, +0.8R on US100, +0.36R on DAX (2019-2026, ~13 trades a year each)"}
+          "B": "+0.4-0.7R a trade on US500/US100/DAX with the 200-day filter (2019-2026, ~9 trades a year each)"}
 RISK_PCT = 0.75
 
 
@@ -84,8 +85,13 @@ def weekly_breakout(df5: pd.DataFrame, daily: pd.DataFrame | None, now: pd.Times
     above = h[h.close > pwh]
     if not len(h) or not len(above) or above.index[0] < h.index[-min(3, len(h))]:
         return None   # only the first close above, and only while it's one of the last 3 closed hours
-    atr = atr20(daily[daily.index < now.tz_localize(None).normalize()]) if daily is not None else None
+    dd = daily[daily.index < now.tz_localize(None).normalize()] if daily is not None else None
+    atr = atr20(dd) if dd is not None else None
     if not atr:
+        return None
+    # Round 12: only in a gold uptrend (close above the 200-day average): +0.34R vs +0.30R, better 2019-21
+    if len(dd) < 200 or float(dd.close.iloc[-1]) <= float(dd.close.tail(200).mean()):
+        print("swing A1: gold breakout skipped, gold is below its 200-day average (or <200 days of data)")
         return None
     e = float(df5.close.iloc[-1])
     return _sig("A1", "XAUUSD", e, e - 0.75 * atr, friday_exit(now),
@@ -117,9 +123,10 @@ def daily_gold(daily: pd.DataFrame | None, price: float, now: pd.Timestamp):
     return out
 
 
-def stop_run(market: str, h: pd.DataFrame, now: pd.Timestamp):
-    """B on proxy 1h bars (NY time, closed bars only)."""
-    if week_day(now) > 2 or len(h) < 60:
+def stop_run(market: str, h: pd.DataFrame, now: pd.Timestamp, above_sma200: bool | None = True):
+    """B on proxy 1h bars (NY time, closed bars only). Round 12: only when the index is above its 200-day average
+    (fixes 2022; 97% of 720 long variants were positive on 6 indices, every short variant lost)."""
+    if week_day(now) > 2 or len(h) < 60 or not above_sma200:
         return None
     wk = week_id(h.index)
     cur = week_id(pd.DatetimeIndex([now]))[0]
@@ -185,7 +192,25 @@ def message(sg: dict, now: pd.Timestamp) -> str:
     return "\n".join(lines)
 
 
-def check(st: dict, frames: dict, dailies: dict, now: pd.Timestamp, fetch=None, send=None) -> list[dict]:
+def _above_sma200(st, td, now, fetch_daily):
+    """Daily close vs 200-day average for a proxy, fetched once a day (1 Twelve Data credit)."""
+    cache = st.setdefault("swing_sma200", {})
+    day = str(now.date())
+    if cache.get(td, {}).get("day") != day:
+        if fetch_daily is None:
+            return None
+        try:
+            d = fetch_daily(td)
+            d = d[d.index.tz_localize(None).normalize() < now.tz_localize(None).normalize()]
+            ok = len(d) >= 200 and float(d.close.iloc[-1]) > float(d.close.tail(200).mean())
+        except Exception as e:
+            print(f"swing: {td} daily fetch failed: {e}")
+            return None
+        cache[td] = {"day": day, "up": bool(ok)}
+    return cache[td]["up"]
+
+
+def check(st: dict, frames: dict, dailies: dict, now: pd.Timestamp, fetch=None, send=None, fetch_daily=None) -> list[dict]:
     """Run once per hour. fetch(td_symbol) returns 1h bars; send(text) returns True when delivered."""
     hour_key = f"{now:%Y-%m-%d %H}"
     if st.get("swing_hour") == hour_key:
@@ -215,7 +240,7 @@ def check(st: dict, frames: dict, dailies: dict, now: pd.Timestamp, fetch=None, 
             except Exception as e:
                 print(f"swing: {td} fetch failed: {e}")
                 continue
-            sg = stop_run(market, h, now)
+            sg = stop_run(market, h, now, _above_sma200(st, td, now, fetch_daily))
             if sg:
                 sg["key"] = f"swing|B|{market}|{wk}"
                 sigs.append(sg)
