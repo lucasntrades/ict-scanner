@@ -97,6 +97,9 @@ class H:
         s = pd.Series(np.where(ok, idx, -1)).groupby(self.wi).max()
         last = pd.Series(idx).groupby(self.wi).max()
         self.fri = np.where(s.to_numpy() >= 0, s.to_numpy(), last.to_numpy())
+        ok3 = ok & ~((ny_dow == 4) | ((ny_dow == 3) & (ny_hour >= 16)))
+        s3 = pd.Series(np.where(ok3, idx, -1)).groupby(self.wi).max()
+        self.thu = np.where(s3.to_numpy() >= 0, s3.to_numpy(), self.fri)
         self.wdays = [np.where(self.dweek == w)[0] for w in range(self.nw)]
 
 
@@ -216,6 +219,54 @@ def fam_wsw(b, sym, ex, trend, depth=1.0, sides=(-1, 1)):
     return out
 
 
+def _trend2(b, d, side, mode):
+    if mode == "none":
+        return True
+    ma = b.sma50 if mode == "w50" else b.sma200
+    if np.isnan(ma[d]):
+        return False
+    up = b.dc[d] > ma[d]
+    return up if side > 0 else not up
+
+
+def fam_wsw2(b, sym, ex, trend, depth, side, maxday, buf, exitday):
+    """Round 12: weekly sweep-and-reclaim with every knob exposed (one side)."""
+    out, busy = [], -1
+    for w in range(1, b.nw):
+        lvl = b.wl[w - 1] if side > 0 else b.wh[w - 1]
+        ext, swept = None, False
+        for d in b.wdays[w]:
+            if b.sdow[d] > maxday or d == 0:
+                break
+            atr = b.atr[d - 1]
+            if np.isnan(atr):
+                break
+            done = False
+            for m in range(b.dstart[d], b.dend[d] + 1):
+                if side < 0 and b.h[m] > lvl:
+                    swept, ext = True, max(b.h[m] if ext is None else ext, b.h[m])
+                if side > 0 and b.l[m] < lvl:
+                    swept, ext = True, min(b.l[m] if ext is None else ext, b.l[m])
+                if swept and side * (b.c[m] - lvl) > 0:
+                    done = True
+                    if abs(ext - lvl) <= depth * atr and m + 1 > busy and _trend2(b, d - 1, side, trend):
+                        last = b.fri[w] if exitday == "fri" else b.thu[w]
+                        if ex == "opp":
+                            args = {"tgt_px": b.wh[w - 1] if side > 0 else b.wl[w - 1]}
+                        elif ex in ("fri", "thu"):
+                            args = {}
+                        else:
+                            args = _exit_args(ex)
+                        r = sim(b, sym, m + 1, side, ext - side * buf * atr, max(last, m + 1), **args)
+                        if r:
+                            out.append(r)
+                            busy = r[2]
+                    break
+            if done:
+                break
+    return out
+
+
 def fam_wbo(b, sym, k, ex, trend, sides=(1, -1)):
     out, busy = [], -1
     for w in range(1, b.nw):
@@ -239,6 +290,30 @@ def fam_wbo(b, sym, k, ex, trend, sides=(1, -1)):
                                     out.append(r)
                                     busy = r[2]
                         break
+    return out
+
+
+def fam_wbo2(b, sym, k, ex, trend):
+    """Long-only weekly breakout with a 50/200-day trend filter option."""
+    out, busy = [], -1
+    for w in range(1, b.nw):
+        lvl = b.wh[w - 1]
+        done = False
+        for d in b.wdays[w]:
+            if b.sdow[d] > 2 or d == 0 or done:
+                break
+            atr = b.atr[d - 1]
+            if np.isnan(atr):
+                break
+            for m in range(b.dstart[d], b.dend[d] + 1):
+                if b.c[m] > lvl:
+                    done = True
+                    if m + 1 > busy and m + 1 < b.n and _trend2(b, d - 1, 1, trend):
+                        r = sim(b, sym, m + 1, 1, b.o[m + 1] - k * atr, b.fri[w], **_exit_args(ex))
+                        if r:
+                            out.append(r)
+                            busy = r[2]
+                    break
     return out
 
 
@@ -383,6 +458,18 @@ def variants():
         v.append(("PB", f"k{k} {ex}", lambda b, s, k=k, ex=ex: fam_pb(b, s, k, ex)))
     for ex, tr in itertools.product(("T2", "T3", "T5", "fri"), ("none", "with")):
         v.append(("NR7", f"{ex} {tr}", lambda b, s, ex=ex, tr=tr: fam_nr7(b, s, ex, tr)))
+    if os.environ.get("ROUND") == "12":
+        v = []
+        for side, tr, depth, maxday, buf, ex in itertools.product(
+                (1, -1), ("none", "w50", "w200"), (0.5, 1.0, 2.0, 99.0), (1, 2, 3), (0.1, 0.3),
+                ("fri", "thu", "T2", "T3", "trail")):
+            exitday = "thu" if ex == "thu" else "fri"
+            nm = f"{'L' if side > 0 else 'S'} {tr} d{depth:g} D{maxday} b{buf:g} {ex}"
+            v.append(("SW2", nm, lambda b, s, side=side, tr=tr, depth=depth, maxday=maxday, buf=buf, ex=ex,
+                      exitday=exitday: fam_wsw2(b, s, ex if ex != "thu" else "fri", tr, depth, side, maxday, buf, exitday)))
+        for k, ex, tr in itertools.product((0.75, 1.5), ("fri", "T3"), ("none", "w50", "w200")):
+            v.append(("WBOL2", f"k{k} {ex} {tr}", lambda b, s, k=k, ex=ex, tr=tr: fam_wbo2(b, s, k, ex, tr)))
+        return v
     if os.environ.get("ROUND", "10") == "11":
         for N, k, ex in itertools.product((20, 55), (2.0, 3.0), ("T3", "chand")):
             v.append(("DONL", f"N{N} k{k} {ex}", lambda b, s, N=N, k=k, ex=ex: fam_don(b, s, N, k, ex, (1,))))
@@ -452,6 +539,74 @@ def report_portfolio(name, trades, lo=None):
               f"= ${np.median(pnl) * 0.8 / 52:,.0f}/week after 80% split per account" if starts.size else "")
 
 
+IDX = ("USA500IDXUSD", "USATECHIDXUSD", "USA30IDXUSD", "DEUIDXEUR", "GBRIDXGBP", "JPNIDXJPY")
+
+
+def main12(bars, V):
+    """Robustness report: marginal effect of each knob, pooled over the index group and over gold."""
+    P = [("p19_21", pd.Timestamp("2019-01-01", tz=C.TZ), pd.Timestamp("2022-01-01", tz=C.TZ)),
+         ("p22_23", pd.Timestamp("2022-01-01", tz=C.TZ), RECENT), ("p24_26", RECENT, None)]
+    rows, keep = [], {}
+    for fam, name, fn in V:
+        for s, b in bars.items():
+            tr = [x for x in fn(b, s) if x[0] >= P[0][1]]
+            keep[(fam, name, s)] = tr
+            row = dict(fam=fam, var=name, sym=s, n=len(tr), m=float(np.mean([x[1] for x in tr])) if tr else np.nan)
+            for nm, lo, hi in P:
+                row["n_" + nm], row[nm] = per(tr, lo, hi)
+            yr = pd.Series([x[1] for x in tr], index=[x[0].year for x in tr]).groupby(level=0).sum() if tr else pd.Series(dtype=float)
+            row["yrs_pos"] = f"{int((yr > 0).sum())}/{len(yr)}"
+            rows.append(row)
+        print(f"done {fam} {name}", flush=True)
+    df = pd.DataFrame(rows)
+    pd.set_option("display.width", 250)
+    pd.set_option("display.max_rows", 3000)
+    sw = df[df.fam == "SW2"].copy()
+    knobs = sw["var"].str.split(" ", expand=True)
+    knobs.columns = ["side", "trend", "depth", "days", "buf", "exit"]
+    sw = pd.concat([sw, knobs], axis=1)
+    for grp, syms in (("INDICES (6)", IDX), ("US500+US100+DAX", IDX[:2] + ("DEUIDXEUR",)), ("GOLD", ("XAUUSD",))):
+        g = sw[sw.sym.isin(syms)]
+        if g.empty:
+            continue
+        # pool per variant: trade-weighted mean across the group's markets
+        def pool(x):
+            n = x.n.sum()
+            out = {"n": n, "m": (x.m * x.n).sum() / n if n else np.nan}
+            for nm, _, _ in P:
+                nn = x["n_" + nm].sum()
+                out[nm] = (x[nm].fillna(0) * x["n_" + nm]).sum() / nn if nn else np.nan
+            return pd.Series(out)
+        pv = g.groupby(["var", "side", "trend", "depth", "days", "buf", "exit"]).apply(pool).reset_index()
+        print(f"\n## SW2 {grp}: {len(pv)} variants")
+        for side in ("L", "S"):
+            q = pv[pv.side == side]
+            print(f"  side {side}: share of variants > 0: all {100 * (q.m > 0).mean():.0f}%, "
+                  f"19-21 {100 * (q.p19_21 > 0).mean():.0f}%, 22-23 {100 * (q.p22_23 > 0).mean():.0f}%, "
+                  f"24-26 {100 * (q.p24_26 > 0).mean():.0f}%; median {q.m.median():+.3f}")
+            for k in ("trend", "depth", "days", "buf", "exit"):
+                t = q.groupby(k)[["m", "p19_21", "p22_23", "p24_26"]].median().round(3)
+                t["pos"] = q.groupby(k).m.apply(lambda x: f"{100 * (x > 0).mean():.0f}%")
+                t["n_med"] = q.groupby(k).n.median()
+                print(f"   by {k}:\n" + "\n".join("     " + l for l in t.to_string().splitlines()))
+            top = q[(q.p19_21 > 0) & (q.p22_23 > 0)].sort_values("m", ascending=False).head(12)
+            print("   top (positive in 19-21 and 22-23; 24-26 shown as the check):")
+            print("\n".join("     " + l for l in top.round(3).to_string(index=False).splitlines()))
+    base = "L none d1 D2 b0.1 fri"
+    print(f"\n## Base variant {base} per market and year (R sum)")
+    for s in bars:
+        tr = keep.get(("SW2", base, s), [])
+        if tr:
+            yr = pd.Series([x[1] for x in tr], index=[x[0].year for x in tr]).groupby(level=0).agg(["count", "sum"])
+            print(f"  {s:14s} " + " ".join(f"{y}:{int(r['count'])}/{r['sum']:+.1f}" for y, r in yr.iterrows()))
+    print("\n## WBOL2 (gold weekly breakout with trend filters)")
+    print(df[(df.fam == "WBOL2")][["var", "sym", "n", "m", "p19_21", "p22_23", "p24_26", "yrs_pos"]]
+          .query("sym == 'XAUUSD' or sym == 'XAGUSD' or sym in @IDX").round(3).to_string(index=False))
+    for fam, name, s in [f.split("|") for f in os.environ.get("PRINT_TRADES", "").split(";") if f]:
+        for t, r, _, sd in keep.get((fam, name, s), []):
+            print(f"TRADE,{fam},{name},{s},{t.isoformat()},{sd},{r:.4f}")
+
+
 def main():
     bars = {}
     import glob
@@ -462,6 +617,8 @@ def main():
             bars[s] = H(df)
             print(f"{s}: {bars[s].n} H1 bars, {bars[s].nd} days, {bars[s].t[0]} to {bars[s].t[-1]}", flush=True)
     V = variants()
+    if os.environ.get("ROUND") == "12":
+        return main12(bars, V)
     res = {}
     rows = []
     for fam, name, fn in V:

@@ -101,7 +101,7 @@ jobs:
       - name: Test
         env:
           MODE: test
-          ROUND: "11"
+          ROUND: ${{ inputs.grid_run || '11' }}
           FOCUS: ${{ inputs.focus }}
           PRINT_TRADES: ${{ inputs.focus }}
           PYTHONUNBUFFERED: "1"
