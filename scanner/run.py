@@ -37,9 +37,10 @@ def daily_history(symbol, st, today):
     p = STATE_DIR / f"daily_{symbol}.csv"
     if p.exists() and st.get("daily_fetched") == today:
         d = pd.read_csv(p, index_col=0, parse_dates=True)
-        return d
+        if len(d) >= 110:   # older caches held 90 days, too few for the S3 calm-day filter
+            return d
     try:
-        d = data.twelvedata(symbol, "1day", 90)
+        d = data.twelvedata(symbol, "1day", 150)
         d.index = d.index.tz_localize(None).normalize()
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         d.to_csv(p)

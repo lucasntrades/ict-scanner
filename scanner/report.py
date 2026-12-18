@@ -19,7 +19,7 @@ def main():
             print(f"  sweep {w['time']:%H:%M} {w['direction']} {', '.join(w['swept'])}")
         try:
             import time; time.sleep(25)  # free tier: 8 calls a minute
-            d = data.twelvedata(sym, "1day", 90)
+            d = data.twelvedata(sym, "1day", 150)
             d.index = d.index.tz_localize(None).normalize()
             full = data.drop_open_bar(data.twelvedata(sym), now)
             print("  strategy context:", strategies.context(full, d, ict.trading_date(pd.DatetimeIndex([now]))[0]))
