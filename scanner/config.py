@@ -49,8 +49,11 @@ MIN_TARGET = {"EURUSD": 0.0010, "GBPUSD": 0.0010, "XAUUSD": 5.0}   # target 1 at
 SCORE_A = 4                      # confluences needed for an A (all hard rules must pass too)
 SCORE_A_PLUS = 5
 UNSCORED = ("Unicorn",)          # shown on alerts but not counted: no edge in the backtest yet
-SEND_GRADES = ("A+", "A")        # full alerts
-SEND_RISKY = True                # short warning for setups that look good but break 1-2 rules
+SEND_GRADES = ("A+", "A")
+SEND_WATCHES = False             # 'possible model forming' sweep watches (cut by Lucas 18 Dec)
+SEND_ICT_RESULTS = False         # 'Result:' follow-ups for ICT alerts (still tracked for the journal)
+PAPER_SEND = ("XAUUSD",)          # tested signals sent for these markets; EUR/GBP tracked silently
+SEND_RISKY = False               # short warning for setups that look good but break 1-2 rules
 
 # Extra-aware sessions (New York time): check every 3 minutes, also send B-grade setups and every
 # qualifying sweep, no cap on risky warnings. Lucas asked for this for NY AM on 16 Dec 2026.

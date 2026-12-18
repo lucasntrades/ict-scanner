@@ -95,7 +95,8 @@ def track_alerts(st, ctxs, now):
         text = {"win": f"hit target 1 (+{s.result_r:.1f}R)", "loss": "hit the stop (-1R)",
                 "time exit": f"closed at 11:30 NY ({s.result_r:+.1f}R)", "not filled": "price never came back to the entry",
                 "cancelled": "cancelled: price closed beyond the sweep before filling"}[s.result]
-        alerts.send(f"{icon} Result: {a['symbol']} {a['direction']} ({a['grade']}) from {pd.Timestamp(a['confirmed_at']):%H:%M} NY: {text}.")
+        if C.SEND_ICT_RESULTS:
+            alerts.send(f"{icon} Result: {a['symbol']} {a['direction']} ({a['grade']}) from {pd.Timestamp(a['confirmed_at']):%H:%M} NY: {text}.")
     st["alerts"] = [a for a in st.get("alerts", []) if pd.Timestamp(a["confirmed_at"]) > now - pd.Timedelta(days=30)]
 
 
@@ -194,6 +195,10 @@ def zone_watch(st, frames, now):
                        f"Your own idea, not a tested strategy. Check the chart first.")
                 if alerts.send(msg):
                     st["sent"][key] = now.isoformat()
+                    sg = strategies._sig("ZONE", sym, -sgn, t + pd.Timedelta(minutes=5), entry, stop, z["target"], b,
+                                         z["name"])
+                    sg["key"] = key
+                    st.setdefault("paper", []).append(sg)
                 break
 
 
@@ -213,6 +218,9 @@ def paper_signals(st, frames, dailies, now):
             if now - pd.Timestamp(sg["time"]) > strategies.FRESH:
                 print(f"late, not sent: {sg['key']} at {sg['time']}")
                 sg["late"] = True
+            elif sym not in C.PAPER_SEND:
+                print(f"tracked silently: {sg['key']}")
+                sg["silent"] = True
             elif not alerts.send(strategies.message(sg)):
                 continue
             elif C.CALL_ON_SIGNAL:
@@ -226,7 +234,7 @@ def paper_signals(st, frames, dailies, now):
         res = strategies.outcome(sg, frames[sg["symbol"]], now)
         if res:
             sg["result"], sg["result_r"] = res
-            if not sg.get("late"):
+            if not sg.get("late") and not sg.get("silent"):
                 icon = "✅" if res[1] > 0 else "❌" if res[1] < 0 else "➖"
                 alerts.send(f"{icon} Paper result: {sg['code']} {sg['symbol']} {'buy' if sg['side'] > 0 else 'sell'} "
                             f"from {pd.Timestamp(sg['time']):%H:%M} NY: {res[0]}, {res[1]:+.2f}R.")
@@ -312,7 +320,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                         key=s.key(), symbol=sym, direction=s.direction, grade=s.grade, model=s.model,
                         confirmed_at=s.confirmed_at.isoformat(), entry=s.entry, stop=s.stop, t1=s.t1,
                         rr=s.rr, sweep_extreme=s.sweep_extreme, fvg=list(s.fvg), result=None, result_r=None))
-        for w in ict.recent_sweeps(sym, ctx, len(df), bars=4, major_only=not extra):
+        for w in (ict.recent_sweeps(sym, ctx, len(df), bars=4, major_only=not extra) if C.SEND_WATCHES or extra else []):
             k = f"watch|{w['symbol']}|{w['direction']}|{w['time'].isoformat()}"
             if k in st["sent"] or (w["direction"], w["time"]) in setup_sweeps:
                 continue
