@@ -103,6 +103,7 @@ jobs:
           MODE: test
           ROUND: "11"
           FOCUS: ${{ inputs.focus }}
+          PRINT_TRADES: ${{ inputs.focus }}
           PYTHONUNBUFFERED: "1"
         run: |
           if [ -d m5x ]; then mkdir -p m5/extra && cp -r m5x/* m5/extra/; fi
@@ -241,7 +242,8 @@ jobs:
           Y0: "2016"
           PYTHONUNBUFFERED: "1"
         run: python -m scanner.bigmove
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: h1-${{ matrix.symbol }}
           path: m5/
@@ -266,5 +268,6 @@ jobs:
         env:
           ROUND: "11"
           FOCUS: ${{ inputs.focus }}
+          PRINT_TRADES: ${{ inputs.focus }}
           PYTHONUNBUFFERED: "1"
         run: python -m scanner.${{ inputs.module || 'bigmove' }}

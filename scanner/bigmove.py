@@ -351,6 +351,24 @@ def fam_conn(b, sym, thr, k, sides=(1,)):
     return out
 
 
+def fam_rnd(b, sym, k, ex, hold_days=None):
+    """CONTROL: long at the first bar of every week, no setup at all. Same stop/exit styles as the real families."""
+    out, busy = [], -1
+    for w in range(1, b.nw):
+        d = b.wdays[w][0]
+        if d == 0 or np.isnan(b.atr[d - 1]):
+            continue
+        i = b.dstart[d]
+        if i <= busy:
+            continue
+        last = b.fri[w] if hold_days is None else b.dend[min(d + hold_days, b.nd - 1)]
+        r = sim(b, sym, i, 1, b.o[i] - k * b.atr[d - 1], last, **_exit_args(ex))
+        if r:
+            out.append(r)
+            busy = r[2]
+    return out
+
+
 def variants():
     v = []
     for N, k, ex in itertools.product((20, 55), (2.0, 3.0), ("T3", "T5", "chand")):
@@ -376,6 +394,10 @@ def variants():
             v.append(("PBL", f"k{k} {ex}", lambda b, s, k=k, ex=ex: fam_pb(b, s, k, ex, (1,))))
         for k, hold in itertools.product((2.0, 3.0), (3, 5)):
             v.append(("TOM", f"k{k} hold{hold}", lambda b, s, k=k, hold=hold: fam_tom(b, s, k, hold)))
+        for k in (0.75, 1.5):
+            v.append(("RNDL", f"k{k} fri", lambda b, s, k=k: fam_rnd(b, s, k, "fri")))
+        v.append(("RNDL", "k2.0 chand 20d", lambda b, s: fam_rnd(b, s, 2.0, "chand", 20)))
+        v.append(("RNDL", "k2.5 T3 10d", lambda b, s: fam_rnd(b, s, 2.5, "T3", 10)))
         for thr, k, sd in itertools.product((5, 10), (2.0, 3.0, 5.0), ("long", "both")):
             v.append(("CONN", f"rsi<{thr} k{k} {sd}", lambda b, s, thr=thr, k=k, sd=sd: fam_conn(b, s, thr, k, SIDES[sd])))
     return v
@@ -550,6 +572,10 @@ def main():
         d["year"] = d.t.dt.year
         print(f"\n## FOCUS {fam} {name} {s}: {len(d)} trades, avg {d.r.mean():+.3f}R")
         print(d.pivot_table(index="year", columns="side", values="r", aggfunc=["count", "mean", "sum"]).round(2).to_string())
+
+    for fam, name, s in [f.split("|") for f in os.environ.get("PRINT_TRADES", "").split(";") if f]:
+        for t, r, _, sd in res.get((fam, name, s), []):
+            print(f"TRADE,{fam},{name},{s},{t.isoformat()},{sd},{r:.4f}")
 
     print("\n## 6. Last-year picks (what walk-forward would trade in 2026)")
     print(wfdf[wfdf.t.dt.year == 2026].groupby(["fam", "sym", "var"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
