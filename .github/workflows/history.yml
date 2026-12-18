@@ -75,7 +75,7 @@ jobs:
 
   test:
     needs: fetch
-    if: ${{ always() && inputs.module != 'search3' && inputs.module != 'select2' }}
+    if: ${{ always() && inputs.module != 'search3' && inputs.module != 'select2' && inputs.from_run != 'h1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -216,3 +216,55 @@ jobs:
         with:
           name: search4
           path: results/
+
+  # Round 11: fast 1-hour data (Dukascopy monthly hour files), one job per market, then bigmove on all of it.
+  h1fetch:
+    if: ${{ inputs.from_run == 'h1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        symbol: ${{ fromJSON(inputs.symbols) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Fetch H1
+        env:
+          MODE: fetch_h1
+          SYMBOL: ${{ matrix.symbol }}
+          Y0: "2016"
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.bigmove
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h1-${{ matrix.symbol }}
+          path: m5/
+
+  h1test:
+    needs: h1fetch
+    if: ${{ always() && inputs.from_run == 'h1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: h1-*
+          path: m5
+      - name: Test
+        env:
+          ROUND: "11"
+          FOCUS: ${{ inputs.focus }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.${{ inputs.module || 'bigmove' }}

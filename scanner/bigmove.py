@@ -555,5 +555,57 @@ def main():
     print(wfdf[wfdf.t.dt.year == 2026].groupby(["fam", "sym", "var"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
 
 
+def fetch_h1(sym, y0):
+    """Dukascopy monthly 1-hour candle files (12 requests a year instead of ~260 daily M1 files)."""
+    import lzma
+    import time
+    import urllib.error
+    import urllib.request
+    from . import dukascopy
+    dt = np.dtype([("t", ">i4"), ("o", ">i4"), ("c", ">i4"), ("l", ">i4"), ("h", ">i4"), ("v", ">f4")])
+    p = dukascopy.POINT.get(sym) or {"USDJPY": 1e3, "AUDUSD": 1e5, "USDCAD": 1e5, "EURJPY": 1e3, "GBPJPY": 1e3}[sym]
+    os.makedirs("m5", exist_ok=True)
+    now = pd.Timestamp.utcnow()
+    for y in range(y0, now.year + 1):
+        parts = []
+        for m in range(1, 13):
+            if (y, m) >= (now.year, now.month):
+                break
+            url = f"https://datafeed.dukascopy.com/datafeed/{sym}/{y}/{m - 1:02d}/BID_candles_hour_1.bi5"
+            raw = None
+            for a in range(12):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
+                        raw = r.read()
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code == 404:
+                        raw = b""
+                        break
+                    time.sleep(2 + 3 * a)
+                except Exception:
+                    time.sleep(2 + 3 * a)
+            if not raw:
+                print(f"missing {sym} {y}-{m:02d}", flush=True)
+                continue
+            d = lzma.decompress(raw)
+            n = len(d) // 24
+            r = np.frombuffer(d[: n * 24], dtype=dt)
+            col = lambda k: r[k].astype(r[k].dtype.newbyteorder("=")).astype("float64")
+            idx = pd.Timestamp(y, m, 1, tz="UTC") + pd.to_timedelta(col("t").astype("int64"), unit="s")
+            df = pd.DataFrame({"open": col("o") / p, "high": col("h") / p, "low": col("l") / p, "close": col("c") / p,
+                               "v": col("v")}, index=idx)
+            parts.append(df[df.v > 0].drop(columns="v"))
+            time.sleep(0.5)
+        if parts:
+            df = pd.concat(parts).sort_index()
+            df.index = df.index.tz_convert(C.TZ)
+            df.to_csv(f"m5/{sym}_{y}.csv.gz")
+            print(f"{sym} {y}: {len(df)} H1 bars", flush=True)
+
+
 if __name__ == "__main__":
-    main()
+    if os.environ.get("MODE") == "fetch_h1":
+        fetch_h1(os.environ["SYMBOL"], int(os.environ.get("Y0", "2016")))
+    else:
+        main()
