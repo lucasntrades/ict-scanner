@@ -18,6 +18,12 @@ on:
       from_run:
         description: "Skip fetching and test the data saved by this earlier run id"
         default: ""
+      extra_run:
+        description: "test job: also load m5 data saved by this run id (round 11)"
+        default: ""
+      focus:
+        description: "bigmove: FOCUS list fam|var|sym;..."
+        default: ""
 
 jobs:
   fetch:
@@ -71,7 +77,7 @@ jobs:
     needs: fetch
     if: ${{ always() && inputs.module != 'search3' && inputs.module != 'select2' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -85,11 +91,22 @@ jobs:
           path: m5
           run-id: ${{ inputs.from_run || github.run_id }}
           github-token: ${{ github.token }}
+      - if: ${{ inputs.extra_run }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5x
+          run-id: ${{ inputs.extra_run }}
+          github-token: ${{ github.token }}
       - name: Test
         env:
           MODE: test
+          ROUND: "11"
+          FOCUS: ${{ inputs.focus }}
           PYTHONUNBUFFERED: "1"
-        run: python -m scanner.${{ inputs.module || 'widen' }}
+        run: |
+          if [ -d m5x ]; then mkdir -p m5/extra && cp -r m5x/* m5/extra/; fi
+          python -m scanner.${{ inputs.module || 'widen' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.module || 'widen' }}

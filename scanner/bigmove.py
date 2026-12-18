@@ -29,7 +29,7 @@ from . import config as C
 from . import lab, widen
 
 SYMS = ("EURUSD", "GBPUSD", "XAUUSD", "USDJPY", "AUDUSD", "USDCAD", "EURJPY", "GBPJPY")
-TRAIN_END = pd.Timestamp("2021-01-01", tz=C.TZ)
+TRAIN_END = pd.Timestamp(os.environ.get("TRAIN_END", "2021-01-01"), tz=C.TZ)
 RECENT = widen.RECENT
 COMM = {"EURUSD": 4e-5, "GBPUSD": 4e-5, "AUDUSD": 4e-5, "USDCAD": 4e-5,
         "USDJPY": 0.006, "EURJPY": 0.006, "GBPJPY": 0.006, "XAUUSD": 0.06}
@@ -37,6 +37,16 @@ SWAP = {"EURUSD": 5e-5, "GBPUSD": 6e-5, "AUDUSD": 4e-5, "USDCAD": 5e-5,
         "USDJPY": 0.006, "EURJPY": 0.006, "GBPJPY": 0.008, "XAUUSD": 0.30}
 SPREAD = dict(lab.SPREAD)
 MINR = {s: 2 * v for s, v in lab.MIN_RISK.items()}
+# Round 11 markets (Maven lists US500, US100, US30, GER, UK100, JAP225, silver, WTI, BTC). Index CFDs: no commission,
+# financing charged as a fraction of price per night (SWAPF, ~6%/yr), spreads on the cautious side.
+NEWM = {  # spread, min risk, commission, swap fraction per night
+    "USA500IDXUSD": (0.6, 4.0, 0, 1.7e-4), "USATECHIDXUSD": (2.0, 15.0, 0, 1.7e-4), "USA30IDXUSD": (3.0, 40.0, 0, 1.7e-4),
+    "DEUIDXEUR": (2.0, 20.0, 0, 1.4e-4), "GBRIDXGBP": (1.5, 10.0, 0, 1.6e-4), "JPNIDXJPY": (10.0, 50.0, 0, 1.0e-4),
+    "XAGUSD": (0.03, 0.06, 0.06, 1.0e-4), "LIGHTCMDUSD": (0.05, 0.15, 0, 1.5e-4), "BTCUSD": (40.0, 300.0, 0, 5.0e-4)}
+SWAPF = {}
+for _s, (_sp, _mr, _cm, _sw) in NEWM.items():
+    SPREAD[_s], MINR[_s], COMM[_s], SWAP[_s], SWAPF[_s] = _sp, _mr, _cm, 0.0, _sw
+SIDES = {"both": (1, -1), "long": (1,), "short": (-1,)}
 
 
 class H:
@@ -67,6 +77,9 @@ class H:
         self.sma20 = dcs.rolling(20).mean().to_numpy()
         self.sma50 = dcs.rolling(50).mean().to_numpy()
         self.sma100 = dcs.rolling(100).mean().to_numpy()
+        self.sma200 = dcs.rolling(200).mean().to_numpy()
+        self.sma5 = dcs.rolling(5).mean().to_numpy()
+        self.dmonth = days.month.to_numpy()
         d = dcs.diff()
         up = d.clip(lower=0).rolling(2).mean()
         dn = (-d.clip(upper=0)).rolling(2).mean()
@@ -127,8 +140,8 @@ def sim(b: H, sym, i, side, stop, last, tgt_r=None, tgt_px=None, be=None, trail=
         m = min(last, b.n - 1)
         px = b.c[m]
     nights = int(b.di[m] - b.di[i])
-    cost = (1.5 * SPREAD[sym] + COMM[sym] + SWAP[sym] * nights) / risk
-    return (b.t[i], side * (px - e) / risk - cost, m)
+    cost = (1.5 * SPREAD[sym] + COMM[sym] + (SWAP[sym] + SWAPF.get(sym, 0.0) * e) * nights) / risk
+    return (b.t[i], side * (px - e) / risk - cost, m, side)
 
 
 def _trend(b, d, side, mode):
@@ -152,10 +165,10 @@ def _exit_args(ex, risk_atr=None):
     raise ValueError(ex)
 
 
-def fam_don(b, sym, N, k, ex):
+def fam_don(b, sym, N, k, ex, sides=(1, -1)):
     out, busy = [], -1
     for d in range(max(N, 100), b.nd - 1):
-        for side in (1, -1):
+        for side in sides:
             lvl = b.dh[d - N:d].max() if side > 0 else b.dl[d - N:d].min()
             if side * (b.dc[d] - lvl) <= 0 or np.isnan(b.atr[d]):
                 continue
@@ -170,11 +183,11 @@ def fam_don(b, sym, N, k, ex):
     return out
 
 
-def fam_wsw(b, sym, ex, trend, depth=1.0):
+def fam_wsw(b, sym, ex, trend, depth=1.0, sides=(-1, 1)):
     out, busy = [], -1
     for w in range(1, b.nw):
         pwh, pwl = b.wh[w - 1], b.wl[w - 1]
-        for side in (-1, 1):  # -1: sweep of PWH then short; +1: sweep of PWL then long
+        for side in sides:  # -1: sweep of PWH then short; +1: sweep of PWL then long
             lvl = pwh if side < 0 else pwl
             ext, swept = None, False
             for d in b.wdays[w]:
@@ -203,10 +216,10 @@ def fam_wsw(b, sym, ex, trend, depth=1.0):
     return out
 
 
-def fam_wbo(b, sym, k, ex, trend):
+def fam_wbo(b, sym, k, ex, trend, sides=(1, -1)):
     out, busy = [], -1
     for w in range(1, b.nw):
-        for side in (1, -1):
+        for side in sides:
             lvl = b.wh[w - 1] if side > 0 else b.wl[w - 1]
             done = False
             for d in b.wdays[w]:
@@ -256,7 +269,7 @@ def fam_mon(b, sym, ex, be):
     return out
 
 
-def fam_pb(b, sym, k, ex):
+def fam_pb(b, sym, k, ex, sides=(1, -1)):
     out, busy = [], -1
     for d in range(100, b.nd - 1):
         if np.isnan(b.sma100[d]) or np.isnan(b.atr[d]):
@@ -264,7 +277,7 @@ def fam_pb(b, sym, k, ex):
         up = b.dc[d] > b.sma100[d] and b.sma20[d] > b.sma100[d]
         dn = b.dc[d] < b.sma100[d] and b.sma20[d] < b.sma100[d]
         side = 1 if up and b.rsi2[d] < 10 else -1 if dn and b.rsi2[d] > 90 else 0
-        if not side:
+        if not side or side not in sides:
             continue
         i = b.dstart[d + 1]
         if i <= busy:
@@ -300,6 +313,44 @@ def fam_nr7(b, sym, ex, trend):
     return out
 
 
+def fam_tom(b, sym, k, hold):
+    """Turn of month: long from the open of the last trading day of the month for `hold` days of the new month."""
+    out, busy = [], -1
+    for d in range(100, b.nd - 1 - hold):
+        if b.dmonth[d + 1] == b.dmonth[d] or np.isnan(b.atr[d - 1]):
+            continue
+        i = b.dstart[d]
+        if i <= busy:
+            continue
+        r = sim(b, sym, i, 1, b.o[i] - k * b.atr[d - 1], b.dend[d + hold])
+        if r:
+            out.append(r)
+            busy = r[2]
+    return out
+
+
+def fam_conn(b, sym, thr, k, sides=(1,)):
+    """Connors RSI(2): with the 200-day trend, buy an RSI2 < thr close, exit at the first close above the 5-day SMA."""
+    out, busy = [], -1
+    for d in range(200, b.nd - 1):
+        if np.isnan(b.sma200[d]) or np.isnan(b.atr[d]):
+            continue
+        side = 1 if b.dc[d] > b.sma200[d] and b.rsi2[d] < thr else -1 if b.dc[d] < b.sma200[d] and b.rsi2[d] > 100 - thr else 0
+        if not side or side not in sides:
+            continue
+        i = b.dstart[d + 1]
+        if i <= busy:
+            continue
+        d2 = d + 1
+        while d2 < min(d + 10, b.nd - 1) and side * (b.dc[d2] - b.sma5[d2]) <= 0:
+            d2 += 1
+        r = sim(b, sym, i, side, b.o[i] - side * k * b.atr[d], b.dend[d2])
+        if r:
+            out.append(r)
+            busy = r[2]
+    return out
+
+
 def variants():
     v = []
     for N, k, ex in itertools.product((20, 55), (2.0, 3.0), ("T3", "T5", "chand")):
@@ -314,11 +365,24 @@ def variants():
         v.append(("PB", f"k{k} {ex}", lambda b, s, k=k, ex=ex: fam_pb(b, s, k, ex)))
     for ex, tr in itertools.product(("T2", "T3", "T5", "fri"), ("none", "with")):
         v.append(("NR7", f"{ex} {tr}", lambda b, s, ex=ex, tr=tr: fam_nr7(b, s, ex, tr)))
+    if os.environ.get("ROUND", "10") == "11":
+        for N, k, ex in itertools.product((20, 55), (2.0, 3.0), ("T3", "chand")):
+            v.append(("DONL", f"N{N} k{k} {ex}", lambda b, s, N=N, k=k, ex=ex: fam_don(b, s, N, k, ex, (1,))))
+        for ex, tr in itertools.product(("T2", "T3", "opp", "fri"), ("none", "with")):
+            v.append(("WSWL", f"{ex} {tr}", lambda b, s, ex=ex, tr=tr: fam_wsw(b, s, ex, tr, sides=(1,))))
+        for k, ex in itertools.product((0.75, 1.5), ("T2", "T3", "fri", "trail")):
+            v.append(("WBOL", f"k{k} {ex}", lambda b, s, k=k, ex=ex: fam_wbo(b, s, k, ex, "none", (1,))))
+        for k, ex in itertools.product((1.5, 2.5), ("T1", "T2", "T3")):
+            v.append(("PBL", f"k{k} {ex}", lambda b, s, k=k, ex=ex: fam_pb(b, s, k, ex, (1,))))
+        for k, hold in itertools.product((2.0, 3.0), (3, 5)):
+            v.append(("TOM", f"k{k} hold{hold}", lambda b, s, k=k, hold=hold: fam_tom(b, s, k, hold)))
+        for thr, k, sd in itertools.product((5, 10), (2.0, 3.0, 5.0), ("long", "both")):
+            v.append(("CONN", f"rsi<{thr} k{k} {sd}", lambda b, s, thr=thr, k=k, sd=sd: fam_conn(b, s, thr, k, SIDES[sd])))
     return v
 
 
 def per(tr, lo=None, hi=None):
-    rs = [r for t, r, _ in tr if (lo is None or t >= lo) and (hi is None or t < hi)]
+    rs = [r for t, r, *_ in tr if (lo is None or t >= lo) and (hi is None or t < hi)]
     return len(rs), (float(np.mean(rs)) if rs else float("nan"))
 
 
@@ -339,7 +403,7 @@ def maven(tr, risk_pct, start=100000.0, daily=0.03, trail=0.05):
 
 
 def report_portfolio(name, trades, lo=None):
-    tr = sorted((t, r) for t, r, _ in trades if lo is None or t >= lo)
+    tr = sorted((t, r) for t, r, *_ in trades if lo is None or t >= lo)
     if not tr:
         print(f"{name}: no trades")
         return
@@ -368,7 +432,9 @@ def report_portfolio(name, trades, lo=None):
 
 def main():
     bars = {}
-    for s in SYMS:
+    import glob
+    syms = sorted({os.path.basename(f).rsplit("_", 1)[0] for f in glob.glob("m5/**/*.csv.gz", recursive=True)})
+    for s in syms:
         df = widen.load(s)
         if df is not None:
             bars[s] = H(df)
@@ -453,6 +519,38 @@ def main():
     wfdf["test"] = wfdf.t >= RECENT
     print(wfdf.groupby(["fam", "test"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
     print(wfdf.groupby(["fam", "sym"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
+    print("\n## 7. Robustness: share of variants with mean > 0, by family and market (ALL = all years, R22 = 2022 onward)")
+    R22 = pd.Timestamp("2022-01-01", tz=C.TZ)
+    rob = []
+    for (fam, name, s), tr in res.items():
+        n1, m1 = per(tr)
+        n2, m2 = per(tr, R22)
+        rob.append((fam, s, n1, m1, n2, m2))
+    rb = pd.DataFrame(rob, columns=["fam", "sym", "n", "m", "n22", "m22"])
+    tab = rb.groupby(["sym", "fam"]).agg(vars=("m", "size"), pos_all=("m", lambda x: (x > 0).mean()),
+                                         med_all=("m", "median"), pos_r22=("m22", lambda x: (x > 0).mean()),
+                                         med_r22=("m22", "median"), n_per_yr=("n", "median"))
+    print(tab.round(3).to_string())
+
+    print("\n## 8. Best variant per (family, market) on 2022 onward only (IN-SAMPLE, for ideas only)")
+    for (fam, s), g in rb.assign(var=[k[1] for k in res]).groupby(["fam", "sym"]):
+        g = g[g.n22 >= 30]
+        if g.empty:
+            continue
+        top = g.sort_values("m22", ascending=False).iloc[0]
+        if top.m22 > 0.15:
+            print(f"  {fam:5s} {s:14s} {top['var']:22s} 2022+ {top.m22:+.3f} ({top.n22}) all {top.m:+.3f} ({top.n})")
+
+    focus = [f.split("|") for f in os.environ.get("FOCUS", "").split(";") if f]
+    for fam, name, s in focus:
+        tr = res.get((fam, name, s))
+        if not tr:
+            continue
+        d = pd.DataFrame([(t, r, sd) for t, r, _, sd in tr], columns=["t", "r", "side"])
+        d["year"] = d.t.dt.year
+        print(f"\n## FOCUS {fam} {name} {s}: {len(d)} trades, avg {d.r.mean():+.3f}R")
+        print(d.pivot_table(index="year", columns="side", values="r", aggfunc=["count", "mean", "sum"]).round(2).to_string())
+
     print("\n## 6. Last-year picks (what walk-forward would trade in 2026)")
     print(wfdf[wfdf.t.dt.year == 2026].groupby(["fam", "sym", "var"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
 

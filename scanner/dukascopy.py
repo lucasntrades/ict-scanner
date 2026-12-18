@@ -18,7 +18,10 @@ import pandas as pd
 
 from . import config as C
 
-POINT = {"EURUSD": 1e5, "GBPUSD": 1e5, "XAUUSD": 1e3}
+POINT = {"EURUSD": 1e5, "GBPUSD": 1e5, "XAUUSD": 1e3,
+         # round 11: indices, metals, energy, crypto (checked against live prices 18 Dec 2026)
+         "USA500IDXUSD": 1e3, "USATECHIDXUSD": 1e3, "USA30IDXUSD": 1e3, "DEUIDXEUR": 1e3, "GBRIDXGBP": 1e3,
+         "JPNIDXJPY": 1e3, "XAGUSD": 1e3, "LIGHTCMDUSD": 1e3, "BTCUSD": 10.0}
 URL = "https://datafeed.dukascopy.com/datafeed/{s}/{y}/{m:02d}/{d:02d}/BID_candles_min_1.bi5"
 
 
