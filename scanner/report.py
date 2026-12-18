@@ -22,6 +22,9 @@ def main():
             d = data.twelvedata(sym, "1day", 150)
             d.index = d.index.tz_localize(None).normalize()
             full = data.drop_open_bar(data.twelvedata(sym), now)
+            _o = full[full.index >= pd.Timestamp(f"{ict.trading_date(pd.DatetimeIndex([now]))[0].date()} 17:00", tz=C.TZ) - pd.Timedelta(days=1)]
+            if len(_o):
+                print(f"  17:00 NY open {_o.open.iloc[0]:.5g}, day low so far {_o.low.min():.5g} at {_o.low.idxmin():%H:%M}")
             print("  strategy context:", strategies.context(full, d, ict.trading_date(pd.DatetimeIndex([now]))[0]))
             for sg in strategies.check(sym, full, d, now):
                 print(f"  PAPER {sg['code']} {'buy' if sg['side'] > 0 else 'sell'} {sg['time'][11:16]} entry {sg['entry']:.5g} "
