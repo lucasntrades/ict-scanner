@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import alerts, config as C, data, ict, strategies
+from . import alerts, config as C, data, ict, strategies, swing
 
 STATE_DIR = Path(os.environ.get("STATE_DIR", "state"))
 FRESH = pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
@@ -335,6 +335,10 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
     paper_signals(st, frames, dailies, now)
+    try:
+        swing.check(st, frames, dailies, now, fetch=lambda td: data.twelvedata_td(td, "1h", 400), send=alerts.send)
+    except Exception as e:
+        print(f"swing check failed: {e}")
     try:
         zone_watch(st, frames, now)
     except Exception as e:

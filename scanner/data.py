@@ -21,9 +21,15 @@ def _get(url: str, timeout: int = 30):
 
 def twelvedata(symbol: str, interval: str = "5min", outputsize: int = 5000, api_key: str | None = None) -> pd.DataFrame:
     """Fetch bars in New York time. Costs one API credit per call."""
+    return twelvedata_td(C.SYMBOLS[symbol]["td"], interval, outputsize, api_key)
+
+
+def twelvedata_td(td_symbol: str, interval: str = "1h", outputsize: int = 400, api_key: str | None = None) -> pd.DataFrame:
+    """Same as twelvedata() for a raw Twelve Data symbol (e.g. SPY)."""
+    symbol = td_symbol
     api_key = api_key or os.environ["TWELVEDATA_API_KEY"]
     q = urllib.parse.urlencode({
-        "symbol": C.SYMBOLS[symbol]["td"], "interval": interval, "outputsize": outputsize,
+        "symbol": td_symbol, "interval": interval, "outputsize": outputsize,
         "timezone": C.TZ, "order": "ASC", "apikey": api_key,
     })
     data = _get(f"{TD_URL}?{q}")
