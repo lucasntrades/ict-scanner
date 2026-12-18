@@ -228,6 +228,7 @@ jobs:
       max-parallel: 20
       matrix:
         symbol: ${{ fromJSON(inputs.symbols) }}
+        y0: ${{ fromJSON(inputs.years) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -239,13 +240,13 @@ jobs:
         env:
           MODE: fetch_h1
           SYMBOL: ${{ matrix.symbol }}
-          Y0: "2016"
+          Y0: ${{ matrix.y0 }}
           PYTHONUNBUFFERED: "1"
-        run: python -m scanner.bigmove
+        run: Y1=$((Y0 + 1)) python -m scanner.bigmove
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: h1-${{ matrix.symbol }}
+          name: h1-${{ matrix.symbol }}-${{ matrix.y0 }}
           path: m5/
 
   h1test:

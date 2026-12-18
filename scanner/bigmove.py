@@ -581,7 +581,7 @@ def main():
     print(wfdf[wfdf.t.dt.year == 2026].groupby(["fam", "sym", "var"]).r.agg(["count", "mean", "sum"]).round(3).to_string())
 
 
-def fetch_h1(sym, y0):
+def fetch_h1(sym, y0, y1=2100):
     """Dukascopy monthly 1-hour candle files (12 requests a year instead of ~260 daily M1 files)."""
     import lzma
     import time
@@ -592,7 +592,7 @@ def fetch_h1(sym, y0):
     p = dukascopy.POINT.get(sym) or {"USDJPY": 1e3, "AUDUSD": 1e5, "USDCAD": 1e5, "EURJPY": 1e3, "GBPJPY": 1e3}[sym]
     os.makedirs("m5", exist_ok=True)
     now = pd.Timestamp.utcnow()
-    for y in range(y0, now.year + 1):
+    for y in range(y0, min(y1, now.year) + 1):
         parts = []
         for m in range(1, 13):
             if (y, m) >= (now.year, now.month):
@@ -632,6 +632,6 @@ def fetch_h1(sym, y0):
 
 if __name__ == "__main__":
     if os.environ.get("MODE") == "fetch_h1":
-        fetch_h1(os.environ["SYMBOL"], int(os.environ.get("Y0", "2016")))
+        fetch_h1(os.environ["SYMBOL"], int(os.environ.get("Y0", "2016")), int(os.environ.get("Y1", "2100")))
     else:
         main()
