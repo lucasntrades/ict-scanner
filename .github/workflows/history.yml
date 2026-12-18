@@ -94,7 +94,7 @@ jobs:
       - if: ${{ inputs.extra_run }}
         uses: actions/download-artifact@v4
         with:
-          pattern: m5-*
+          pattern: "[hm][15]-*"
           path: m5x
           run-id: ${{ inputs.extra_run }}
           github-token: ${{ github.token }}
