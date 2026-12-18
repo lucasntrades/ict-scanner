@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import alerts, config as C, data, ict, strategies
+from . import alerts, config as C, data, ict, strategies, swing
 
 STATE_DIR = Path(os.environ.get("STATE_DIR", "state"))
 FRESH = pd.Timedelta(minutes=C.ENTRY_EXPIRY_MIN)
@@ -37,10 +37,10 @@ def daily_history(symbol, st, today):
     p = STATE_DIR / f"daily_{symbol}.csv"
     if p.exists() and st.get("daily_fetched") == today:
         d = pd.read_csv(p, index_col=0, parse_dates=True)
-        if len(d) >= 110:   # older caches held 90 days, too few for the S3 calm-day filter
+        if len(d) >= 210:   # needs 200+ days for the swing 200-day filter (older caches held 90/150)
             return d
     try:
-        d = data.twelvedata(symbol, "1day", 150)
+        d = data.twelvedata(symbol, "1day", 260)
         d.index = d.index.tz_localize(None).normalize()
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         d.to_csv(p)
@@ -274,7 +274,8 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     dailies = {sym: daily_history(sym, st, today) for sym in frames}
     st["daily_fetched"] = today
     for sym, df in frames.items():
-        ctxs[sym] = ict.Context(df, dailies.get(sym), sym)
+        d = dailies.get(sym)
+        ctxs[sym] = ict.Context(df, d.tail(150) if d is not None else None, sym)   # ICT keeps its 150-day view
 
     events = data.news_events()
 
@@ -335,6 +336,11 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
     paper_signals(st, frames, dailies, now)
+    try:
+        swing.check(st, frames, dailies, now, fetch=lambda td: data.twelvedata_td(td, "1h", 400), send=alerts.send,
+                    fetch_daily=lambda td: data.twelvedata_td(td, "1day", 260))
+    except Exception as e:
+        print(f"swing check failed: {e}")
     try:
         zone_watch(st, frames, now)
     except Exception as e:

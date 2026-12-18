@@ -1,0 +1,274 @@
+name: Long history test
+
+# Round 6 (scanner/widen.py): fetch 2016-2026 Dukascopy data, one job per market-year, then test the
+# frozen S1-S4 rules on it. Separate from the live workflows and from the dukas-* research caches.
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        default: '["EURUSD","GBPUSD","XAUUSD","USDJPY","AUDUSD","USDCAD","EURJPY","GBPJPY"]'
+      years:
+        default: '[2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]'
+      module:
+        description: "Test module: widen or s3exits"
+        default: "widen"
+      grid_run:
+        description: "select2: also use grid results from this earlier run id"
+        default: ""
+      from_run:
+        description: "Skip fetching and test the data saved by this earlier run id"
+        default: ""
+      extra_run:
+        description: "test job: also load m5 data saved by this run id (round 11)"
+        default: ""
+      focus:
+        description: "bigmove: FOCUS list fam|var|sym;..."
+        default: ""
+
+jobs:
+  fetch:
+    if: ${{ !inputs.from_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        symbol: ${{ fromJSON(inputs.symbols || '["EURUSD","GBPUSD","XAUUSD","USDJPY","AUDUSD","USDCAD","EURJPY","GBPJPY"]') }}
+        year: ${{ fromJSON(inputs.years || '[2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dy-${{ matrix.symbol }}-${{ matrix.year }}-none
+          restore-keys: dy-${{ matrix.symbol }}-${{ matrix.year }}-
+      - if: matrix.year >= 2023
+        uses: actions/cache/restore@v4
+        with:
+          path: dukas_cache
+          key: dukas-${{ matrix.symbol }}-none
+          restore-keys: dukas-${{ matrix.symbol }}-
+      - name: Fetch
+        env:
+          MODE: fetch
+          SYMBOL: ${{ matrix.symbol }}
+          YEAR: ${{ matrix.year }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -m scanner.widen
+          find dukas_cache -name '*.bi5' ! -name '${{ matrix.symbol }}_${{ matrix.year }}*' -delete
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: dukas_cache
+          key: dy-${{ matrix.symbol }}-${{ matrix.year }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m5-${{ matrix.symbol }}-${{ matrix.year }}
+          path: m5/
+
+  test:
+    needs: fetch
+    if: ${{ always() && inputs.module != 'search3' && inputs.module != 'select2' && inputs.from_run != 'h1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - if: ${{ inputs.extra_run }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "[hm][15]-*"
+          path: m5x
+          run-id: ${{ inputs.extra_run }}
+          github-token: ${{ github.token }}
+      - name: Test
+        env:
+          MODE: test
+          ROUND: ${{ inputs.grid_run || '11' }}
+          FOCUS: ${{ inputs.focus }}
+          PRINT_TRADES: ${{ inputs.focus }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          if [ -d m5x ]; then mkdir -p m5/extra && cp -r m5x/* m5/extra/; fi
+          python -m scanner.${{ inputs.module || 'widen' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.module || 'widen' }}
+          path: results/
+
+  grid:
+    if: ${{ inputs.module == 'search3' || inputs.module == 'select2' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        symbol: ${{ fromJSON(inputs.symbols || '["EURUSD"]') }}
+        part: [lab, lab2, impulse]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - name: Grid
+        env:
+          MODE: grid
+          SYMBOL: ${{ matrix.symbol }}
+          PART: ${{ matrix.part }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.search3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-${{ matrix.symbol }}-${{ matrix.part }}
+          path: grid/
+
+  select:
+    needs: grid
+    if: ${{ always() && inputs.module == 'search3' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: grid
+      - name: Select
+        env:
+          MODE: select
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.search3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: search3
+          path: results/
+
+  select2:
+    needs: grid
+    if: ${{ always() && inputs.module == 'select2' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: m5-*
+          path: m5
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: grid/this
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: grid/earlier
+          run-id: ${{ inputs.grid_run }}
+          github-token: ${{ github.token }}
+      - name: Select (round 9)
+        env:
+          MODE: select2
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.search3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: search4
+          path: results/
+
+  # Round 11: fast 1-hour data (Dukascopy monthly hour files), one job per market, then bigmove on all of it.
+  h1fetch:
+    if: ${{ inputs.from_run == 'h1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        symbol: ${{ fromJSON(inputs.symbols) }}
+        y0: ${{ fromJSON(inputs.years) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Fetch H1
+        env:
+          MODE: fetch_h1
+          SYMBOL: ${{ matrix.symbol }}
+          Y0: ${{ matrix.y0 }}
+          PYTHONUNBUFFERED: "1"
+        run: Y1=$((Y0 + 1)) python -m scanner.bigmove
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h1-${{ matrix.symbol }}-${{ matrix.y0 }}
+          path: m5/
+
+  h1test:
+    needs: h1fetch
+    if: ${{ always() && inputs.from_run == 'h1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: h1-*
+          path: m5
+      - name: Test
+        env:
+          ROUND: "11"
+          FOCUS: ${{ inputs.focus }}
+          PRINT_TRADES: ${{ inputs.focus }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m scanner.${{ inputs.module || 'bigmove' }}
