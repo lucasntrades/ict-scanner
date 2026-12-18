@@ -80,9 +80,9 @@ def weekly_breakout(df5: pd.DataFrame, daily: pd.DataFrame | None, now: pd.Times
         return None   # need the whole of last week
     pwh = float(prev.high.max())
     h = hourly(df5[wk == cur], now)
-    h = h[[week_day(t) <= 2 for t in h.index]]
+    h = h.loc[np.array([week_day(t) <= 2 for t in h.index], dtype=bool)]
     above = h[h.close > pwh]
-    if not len(above) or above.index[0] < h.index[-min(3, len(h))]:
+    if not len(h) or not len(above) or above.index[0] < h.index[-min(3, len(h))]:
         return None   # only the first close above, and only while it's one of the last 3 closed hours
     atr = atr20(daily[daily.index < now.tz_localize(None).normalize()]) if daily is not None else None
     if not atr:
@@ -125,7 +125,7 @@ def stop_run(market: str, h: pd.DataFrame, now: pd.Timestamp):
     cur = week_id(pd.DatetimeIndex([now]))[0]
     prev = h[wk == cur - 1]
     this = h[wk == cur]
-    this = this[[week_day(t) <= 2 for t in this.index]]
+    this = this.loc[np.array([week_day(t) <= 2 for t in this.index], dtype=bool)]
     if not len(prev) or len(this) < 2:
         return None
     pwl = float(prev.low.min())
