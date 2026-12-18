@@ -24,6 +24,7 @@ jobs:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CALLMEBOT_USER: ${{ secrets.CALLMEBOT_USER }}
           PYTHONUNBUFFERED: "1"
         run: python -m scanner.loop
       - if: always()

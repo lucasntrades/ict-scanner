@@ -37,9 +37,10 @@ def daily_history(symbol, st, today):
     p = STATE_DIR / f"daily_{symbol}.csv"
     if p.exists() and st.get("daily_fetched") == today:
         d = pd.read_csv(p, index_col=0, parse_dates=True)
-        return d
+        if len(d) >= 110:   # older caches held 90 days, too few for the S3 calm-day filter
+            return d
     try:
-        d = data.twelvedata(symbol, "1day", 90)
+        d = data.twelvedata(symbol, "1day", 150)
         d.index = d.index.tz_localize(None).normalize()
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         d.to_csv(p)
@@ -143,6 +144,59 @@ def session_wrap(st, frames, ctxs, now, today):
             st["sent"][key] = now.isoformat()
 
 
+def zone_watch(st, frames, now):
+    """Lucas's reversal zones (zones.json): after `after`, price trades into `trigger`, then a 5-min candle
+    closes back beyond `confirm_below` -> alert with entry/stop/target. A 5-min close past `invalid_above` kills it."""
+    p = Path("zones.json")
+    if not p.exists():
+        return
+    try:
+        zones = json.loads(p.read_text())
+    except Exception as e:
+        print(f"zones.json unreadable: {e}")
+        return
+    for z in zones:
+        df = frames.get(z["symbol"])
+        a, b = pd.Timestamp(z["after"], tz=C.TZ), pd.Timestamp(z["expires"], tz=C.TZ)
+        if df is None or not (a <= now <= b):
+            continue
+        sym, sell = z["symbol"], z["side"] == "sell"
+        key = f"zone|{z['name']}|{z['after']}"
+        if key in st["sent"]:
+            continue
+        w = df[df.index >= a]
+        sgn = 1 if sell else -1
+        touched = None
+        for t, bar in w.iterrows():
+            if sgn * (bar.close - z["invalid_above"]) > 0:
+                if alerts.send(f"❌ {z['name']}: a 5-min candle closed {'above' if sell else 'below'} "
+                               f"{alerts.fmt(sym, z['invalid_above'])} at {t:%H:%M} NY. The idea is dead, don't take it."):
+                    st["sent"][key] = now.isoformat()
+                break
+            if touched is None and ((bar.high >= z["trigger"]) if sell else (bar.low <= z["trigger"])):
+                touched = t
+            if touched is not None and t > touched - pd.Timedelta(minutes=1) and sgn * (z["confirm_below"] - bar.close) > 0:
+                if now - t > pd.Timedelta(minutes=20):
+                    st["sent"][key] = now.isoformat()
+                    break
+                ext = w[w.index <= t].high.max() if sell else w[w.index <= t].low.min()
+                pip = C.SYMBOLS[sym]["pip"]
+                stop = ext + sgn * 3 * pip
+                entry = bar.close
+                risk_p = abs(stop - entry) / pip
+                rr = abs(entry - z["target"]) / abs(stop - entry)
+                lots = 25 / (risk_p * 10) if risk_p else 0
+                f = lambda x: alerts.fmt(sym, x)
+                msg = (f"🎯 {z['name']}: REVERSAL CONFIRMED\n"
+                       f"Price reached {f(z['trigger'])}, then the {t:%H:%M} NY 5-min candle closed back below {f(z['confirm_below'])}.\n"
+                       f"{'SELL' if sell else 'BUY'} around {f(entry)}\nStop: {f(stop)} (above the spike high {f(ext)}, {risk_p:.1f} pips)\n"
+                       f"Target: {f(z['target'])} ({rr:.1f}R)\nSize for $25 risk: {lots:.2f} lots\n"
+                       f"Your own idea, not a tested strategy. Check the chart first.")
+                if alerts.send(msg):
+                    st["sent"][key] = now.isoformat()
+                break
+
+
 def paper_signals(st, frames, dailies, now):
     """The four holdout-tested strategies: send fresh signals, then report results."""
     paper = st.setdefault("paper", [])
@@ -161,6 +215,9 @@ def paper_signals(st, frames, dailies, now):
                 sg["late"] = True
             elif not alerts.send(strategies.message(sg)):
                 continue
+            elif C.CALL_ON_SIGNAL:
+                alerts.call(f"Jarvis here. Paper signal. {sg['symbol'][:3]} {sg['symbol'][3:]}, "
+                            f"{'buy' if sg['side'] > 0 else 'sell'}, strategy {sg['code']}. Check Telegram.")
             paper.append(sg)
             known.add(sg["key"])
     for sg in paper:
@@ -201,6 +258,8 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     if os.environ.get("SEND_TEST") == "1":
         ok = alerts.send(f"✅ ICT scanner connected ({now:%H:%M} NY). Watching EURUSD, GBPUSD and XAUUSD.")
         print("test message sent" if ok else "test message FAILED")
+        if alerts.call("Jarvis here. This is a test call from your trading bot. Calls are working."):
+            print("test call placed")
     today = str(ict.trading_date(pd.DatetimeIndex([now]))[0].date())
     if now.day_of_week == 5 or (now.day_of_week == 4 and now.hour >= 17) or (now.day_of_week == 6 and now.hour < 17):
         print("market closed")
@@ -246,7 +305,7 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
                     if rk in st["sent"]:
                         continue
                     st["sent"][rk] = now.isoformat()
-                if alerts.send(alerts.setup_message(s, news)):
+                if alerts.send(alerts.setup_message(s, news, float(df.close.iloc[-1]))):
                     st["sent"][s.key()] = now.isoformat()
                     st.setdefault("alerts", []).append(dict(
                         key=s.key(), symbol=sym, direction=s.direction, grade=s.grade, model=s.model,
@@ -276,6 +335,10 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
             if alerts.send(msg):
                 st["sent"][key] = now.isoformat()
     paper_signals(st, frames, dailies, now)
+    try:
+        zone_watch(st, frames, now)
+    except Exception as e:
+        print(f"zone watch failed: {e}")
     track_alerts(st, ctxs, now)
     session_wrap(st, frames, ctxs, now, today)
     if alerts._CHAT:

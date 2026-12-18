@@ -6,6 +6,10 @@ S3 Gold momentum at 08:00 (vs 17:00 open), trend MA50, stop 0.5 ATR, exit 16:00 
 S4 15-min impulse >= 0.12 ATR closing beyond yesterday's high/low, trend MA20,
    02:00-11:00, stop = far end of the impulse, target 2R, exit 16:00            all three
 Alerts are labelled PAPER until a forward test proves them live.
+
+17 Dec 2026 cost stress test (scanner/costs.py): the gold versions keep their edge with Maven commission,
+slippage and 2x spreads, so gold (S3, S2, S4 on XAUUSD) is the CORE. S4 on EURUSD/GBPUSD lost at 2x spreads
+and is switched off. S1 and S2 on EURUSD/GBPUSD stay as WATCH-ONLY until real Match-Trader spreads are known.
 """
 from __future__ import annotations
 
@@ -15,7 +19,15 @@ import pandas as pd
 from . import config as C
 from .ict import trading_date
 
-FRESH = pd.Timedelta(minutes=30)   # don't alert a signal older than this
+FRESH = pd.Timedelta(minutes=30)
+# S3 only on calm days: 14-day ATR below the 100-day ATR (chosen on 2016-20, held up 2021-26),
+# and the stop moves to breakeven at +1R.
+S3_MAX_ATR_RATIO = 1.0   # don't alert a signal older than this
+S4_SYMBOLS = ("XAUUSD",)            # EURUSD/GBPUSD S4 dropped: no edge once real costs are charged
+
+# Average R per trade over 3 years with realistic costs (spread + Maven commission + slippage), cost test 17 Dec
+TESTED = {("S1", "EURUSD"): 0.12, ("S1", "GBPUSD"): 0.12, ("S2", "GBPUSD"): 0.15, ("S2", "XAUUSD"): 0.17,
+          ("S3", "XAUUSD"): 0.13, ("S4", "XAUUSD"): 0.12}
 
 
 def _t(day, hhmm, prev=False):
@@ -47,6 +59,11 @@ def context(df5, daily_td, today):
         out["atr"] = _atr(prior)
     elif daily_td is not None and len(daily_td[daily_td.index < today]) >= 15:
         out["atr"] = _atr(daily_td[daily_td.index < today])
+    if daily_td is not None and len(daily_td[daily_td.index < today]) >= 101:
+        dd = daily_td[daily_td.index < today]
+        pc = dd.close.shift(1)
+        tr = pd.concat([dd.high - dd.low, (dd.high - pc).abs(), (dd.low - pc).abs()], axis=1).max(axis=1)
+        out["atr_ratio"] = float(tr.tail(14).mean() / tr.tail(100).mean())
     if daily_td is not None and len(daily_td):
         dd = daily_td[daily_td.index < today]
         if len(dd) >= 50:
@@ -101,12 +118,19 @@ def check(sym, df, daily_td, now):
         if len(o17) and len(at8) and at8.index[0] - t8 < pd.Timedelta(minutes=10):
             mv = at8.open.iloc[0] - o17.open.iloc[0]
             side = int(np.sign(mv))
-            if side and side == ctx["ma50"]:
+            ratio = ctx.get("atr_ratio")
+            if side and side == ctx["ma50"] and ratio is None:
+                print("S3 skipped: not enough daily history for the calm-day filter (ATR14/ATR100)")
+            elif side and side == ctx["ma50"] and ratio >= S3_MAX_ATR_RATIO:
+                print(f"S3 skipped by the calm-day filter: ATR14/ATR100 = {ratio:.2f}")
+            elif side and side == ctx["ma50"]:
                 e = at8.open.iloc[0]
-                out.append(_sig("S3", sym, side, t8, e, e - side * 0.5 * ctx["atr"], None, _t(day, "16:00"),
-                                f"gold is {'up' if side > 0 else 'down'} {abs(mv):.2f} since 17:00 yesterday, "
-                                f"with the 50-day trend"))
-    if ctx.get("ma20") and ctx.get("atr") and "pdh" in ctx:
+                sg = _sig("S3", sym, side, t8, e, e - side * 0.5 * ctx["atr"], None, _t(day, "16:00"),
+                          f"gold is {'up' if side > 0 else 'down'} {abs(mv):.2f} since 17:00 yesterday, "
+                          f"with the 50-day trend; calm-day filter passed (ATR14/ATR100 = {ratio:.2f})")
+                sg["be"] = 1.0
+                out.append(sg)
+    if sym in S4_SYMBOLS and ctx.get("ma20") and ctx.get("atr") and "pdh" in ctx:
         w = df[(df.index >= _t(day, "02:00")) & (df.index < _t(day, "11:00"))]
         full = df[df.index >= _t(day, "17:00", True)]
         for t, bar in w.iterrows():
@@ -137,9 +161,13 @@ def outcome(sig, df, now):
     risk = abs(e - s)
     if risk <= 0:
         return ("invalid", 0.0)
+    be_at = e + side * sig["be"] * risk if sig.get("be") else None
+    moved = False
     for t, bar in df[(df.index >= t0) & (df.index < ex)].iterrows():
         if (side > 0 and bar.low <= s) or (side < 0 and bar.high >= s):
-            return (f"stopped out at {t:%H:%M} NY", -1.0)
+            return (f"stopped at breakeven at {t:%H:%M} NY", 0.0) if moved else (f"stopped out at {t:%H:%M} NY", -1.0)
+        if be_at is not None and not moved and ((side > 0 and bar.high >= be_at) or (side < 0 and bar.low <= be_at)):
+            s, moved = e, True
         if tg is not None and ((side > 0 and bar.high >= tg) or (side < 0 and bar.low <= tg)):
             return (f"target hit at {t:%H:%M} NY", 2.0)
     if now >= ex:
@@ -159,8 +187,16 @@ def message(sig):
     from .alerts import fmt
     sym, side = sig["symbol"], sig["side"]
     tgt = f"Target: {fmt(sym, sig['target'])} (2R)" if sig["target"] else f"No target: close at {pd.Timestamp(sig['exit']):%H:%M} NY"
-    return (f"📈 PAPER signal · {sig['code']} {NAMES[sig['code']]}\n"
+    core = sym == "XAUUSD"
+    tag = "🥇 GOLD CORE" if core else "👀 WATCH ONLY"
+    r = TESTED.get((sig["code"], sym), 0.0)
+    note = ("Tested on 2021-26 data the filter never saw: +0.145R a trade (calm-day filter + breakeven at +1R)."
+            if sig["code"] == "S3" else None) or (f"Tested 3 years with full costs: {r:+.2f}R a trade, holds up with double spreads." if core else
+            f"Tested 3 years: {r:+.2f}R a trade, but almost nothing is left if spreads are double what we assumed.")
+    return (f"📈 PAPER signal · {tag} · {sig['code']} {NAMES[sig['code']]}\n"
             f"{sym} {'BUY' if side > 0 else 'SELL'} at about {fmt(sym, sig['entry'])} ({pd.Timestamp(sig['time']):%H:%M} NY)\n"
             f"Stop: {fmt(sym, sig['stop'])}\n{tgt}\n"
-            f"Why: {sig['why']}.\n"
-            f"Tested over 3 years (+0.08 to +0.19R a trade). Forward test: don't trade it with real money yet.")
+            + (f"At +1R ({fmt(sym, sig['entry'] + side * sig['be'] * abs(sig['entry'] - sig['stop']))}) move your stop to "
+               f"breakeven ({fmt(sym, sig['entry'])}).\n" if sig.get("be") else "")
+            + f"Why: {sig['why']}.\n"
+            f"{note}\nForward test: paper only, don't trade it with real money yet.")

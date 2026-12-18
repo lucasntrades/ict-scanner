@@ -134,6 +134,31 @@ def main():
                     ict.simulate(s._ctx, v, exp)
                     res.append(v)
                 out.append(stats(res, f"{label} entry {mode}, expiry {exp}m"))
+    out.append("\n## Catch-the-first-move variants: sell/buy at market when the setup confirms (no waiting for a retrace)\n" + "\n".join(hdr))
+    for label, group in (("A+/A", alerted), ("A+/A/B", passed)):
+        for tgt in ("t1", "2R", "3R"):
+            res = []
+            for s in group:
+                v = copy.copy(s)
+                c = s._ctx
+                p = c.pos(v.confirmed_at)
+                if p + 1 >= len(c.c):
+                    continue
+                v.entry = float(c.o[p + 1])
+                risk = (v.stop - v.entry) if v.direction == "sell" else (v.entry - v.stop)
+                if risk <= 0:
+                    continue
+                if tgt == "t1":
+                    if v.t1 is None or (v.entry - v.t1) * (1 if v.direction == "sell" else -1) <= 0:
+                        continue
+                else:
+                    k = float(tgt[0])
+                    v.t1 = v.entry - k * risk if v.direction == "sell" else v.entry + k * risk
+                v.rr = abs(v.entry - v.t1) / risk
+                v.confirmed_at = c.idx[p + 1]
+                ict.simulate(c, v, 10)
+                res.append(v)
+            out.append(stats(res, f"{label} market entry, target {tgt}"))
     text = "\n".join(out)
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

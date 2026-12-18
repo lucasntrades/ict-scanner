@@ -22,7 +22,7 @@ def pips(symbol: str, a: float, b: float) -> str:
 GRADE_ICON = {"A+": "🟢🟢 A+", "A": "🟢 A", "B": "🟡 B", "Risky": "⚠️ RISKY", "Skip": "⛔"}
 
 
-def setup_message(s, news: list[dict]) -> str:
+def setup_message(s, news: list[dict], price: float | None = None) -> str:
     import pandas as pd
     f = lambda x: fmt(s.symbol, x)
     side = "SELL" if s.direction == "sell" else "BUY"
@@ -32,6 +32,9 @@ def setup_message(s, news: list[dict]) -> str:
         f"{s.model} · {s.killzone} · confirmed {s.confirmed_at:%H:%M} NY",
         "",
         f"Entry: {side.lower()} limit {f(s.entry)} (FVG {f(s.fvg[0])} to {f(s.fvg[1])})",
+        *([f"Price now {f(price)}: it must pull back {('$' + format(abs(price - s.entry), '.2f')) if s.symbol == 'XAUUSD' else pips(s.symbol, price, s.entry) + ' pips'} to fill. Place the limit "
+           f"order now. If price never comes back, there's no trade (not a loss). Don't chase: market entries "
+           f"tested worse."] if price is not None and (price - s.entry) * (1 if s.direction == "buy" else -1) > 0 else []),
         f"Stop: {f(s.stop)} ({pips(s.symbol, s.entry, s.stop)} pips) · size {s.lots:.2f} lots for $25 risk",
         f"Target 1: {f(s.t1)} {s.t1_name or ''} ({s.rr:.1f}R)" if s.rr else "Target 1: none",
         f"Target 2: {f(s.t2)} {s.t2_name or ''}",
@@ -93,7 +96,7 @@ def _discover_chat(token: str) -> str | None:
             for key in ("message", "edited_message", "channel_post", "my_chat_member"):
                 chat = (u.get(key) or {}).get("chat", {})
                 if chat.get("id"):
-                    print(f"Sending to chat {chat.get('username') or chat.get('title') or chat['id']}")
+                    print("Telegram chat found")
                     return str(chat["id"])
     except Exception as e:
         print(f"Telegram chat lookup failed: {e}")
@@ -121,4 +124,29 @@ def send(text: str) -> bool:
             return json.loads(r.read().decode()).get("ok", False)
     except Exception as e:  # never crash the scan because an alert failed
         print(f"Telegram send failed: {e}")
+        return False
+
+
+def call(text: str) -> bool:
+    """Ring Lucas's phone with a free Telegram voice call (CallMeBot) that reads `text` aloud.
+
+    Off unless the CALLMEBOT_USER GitHub secret holds his Telegram @username. The repo is PUBLIC,
+    so the username must never be written into code or config, and is never printed to the logs.
+    He must first send /start to @CallMeBot_txtbot in Telegram once. Free shared bot: max 256
+    characters, about 30 seconds, and a text copy arrives in Telegram if the call is missed.
+    Never put money amounts or personal details in `text`: it goes to a third-party service.
+    """
+    user = (os.environ.get("CALLMEBOT_USER") or "").strip()
+    if not user:
+        return False
+    if not user.startswith(("@", "+")):
+        user = "@" + user
+    q = urllib.parse.urlencode({"user": user, "text": text[:250], "lang": "en-GB-Standard-B", "rpt": "2", "cc": "missed"})
+    try:
+        with urllib.request.urlopen(f"https://api.callmebot.com/start.php?{q}", timeout=60) as r:
+            body = r.read().decode(errors="replace")
+        print("call placed" if "error" not in body.lower() else "call service returned an error")
+        return r.status == 200
+    except Exception as e:  # never crash the scan because a call failed
+        print(f"call failed: {e}")
         return False

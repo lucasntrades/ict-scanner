@@ -61,3 +61,7 @@ CLOSE_OFFSET_S = 20   # loops wake 20 s after every 5-min candle close (signals 
 # About 600 Twelve Data credits a day (limit 800).
 LOOP_WINDOWS = {"London": ("02:00", "07:00"), "NY AM": ("07:00", "11:00")}
 KILLZONE_LOOP = True            # True once killzone.yml runs a 3-minute loop through each killzone (public repo)
+
+# Free phone alerts ("Jarvis calls you"): a Telegram voice call via CallMeBot reads the alert aloud.
+# Turned on only by the CALLMEBOT_USER GitHub secret (the repo is public: no usernames or phone numbers here).
+CALL_ON_SIGNAL = True  # ring on each new PAPER signal (S1-S4)

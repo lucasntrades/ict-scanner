@@ -31,3 +31,39 @@ def test_s3_fires_on_down_day_and_tracks():
     assert s3 and s3[0]["side"] == -1 and s3[0]["stop"] > s3[0]["entry"]
     assert "PAPER" in strategies.message(s3[0])
     assert strategies.outcome(s3[0], df, now) is None  # still open before 16:00
+
+
+def test_gold_core_tag_and_no_fx_impulse():
+    sig = dict(code="S3", symbol="XAUUSD", side=-1, entry=3700.0, stop=3705.0, target=None,
+               time="2026-12-16 08:00-05:00", exit="2026-12-16 16:00-05:00", why="test")
+    assert "GOLD CORE" in strategies.message(sig)
+    fx = dict(sig, code="S1", symbol="GBPUSD", entry=1.27, stop=1.268)
+    assert "WATCH ONLY" in strategies.message(fx)
+    df, daily = _frame()
+    now = pd.Timestamp("2026-12-16 09:00", tz="America/New_York")
+    assert not [s for s in strategies.check("EURUSD", df / 2000, daily / 2000, now) if s["code"] == "S4"]
+
+
+def _daily(n, calm_last14):
+    idx = pd.date_range(end="2026-12-17", periods=n, freq="D")
+    rng = [30.0] * (n - 14) + [10.0 if calm_last14 else 60.0] * 14
+    close = 4000 - np.arange(n) * 2.0   # falling: below MA50
+    return pd.DataFrame({"open": close, "high": close + np.array(rng) / 2, "low": close - np.array(rng) / 2, "close": close}, index=idx)
+
+
+def test_s3_calm_filter_and_breakeven():
+    df, _ = _frame()
+    now = pd.Timestamp("2026-12-16 09:00", tz="America/New_York")
+    calm = [s for s in strategies.check("XAUUSD", df, _daily(150, True), now) if s["code"] == "S3"]
+    wild = [s for s in strategies.check("XAUUSD", df, _daily(150, False), now) if s["code"] == "S3"]
+    short = [s for s in strategies.check("XAUUSD", df, _daily(90, True), now) if s["code"] == "S3"]
+    assert calm and not wild and not short
+    sg = calm[0]
+    assert sg["be"] == 1.0 and "breakeven" in strategies.message(sg)
+    # price falls 1R (breakeven armed) then rallies back to entry: result 0R, not -1R
+    e, risk = sg["entry"], sg["stop"] - sg["entry"]
+    t0 = pd.Timestamp(sg["time"])
+    idx = pd.date_range(t0, periods=3, freq="5min")
+    path = pd.DataFrame({"open": [e, e - risk, e], "high": [e, e - risk * 0.5, e + 1],
+                         "low": [e - 1, e - risk * 1.1, e - risk * 0.5], "close": [e - 1, e - risk, e + 1]}, index=idx)
+    assert strategies.outcome(sg, path, t0 + pd.Timedelta(hours=1))[1] == 0.0
