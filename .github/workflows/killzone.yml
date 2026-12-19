@@ -9,27 +9,48 @@ on:
     - cron: "15 11,12,13,14,15 * * 1-5"
   workflow_dispatch: {}
 
-concurrency:
-  group: killzone
-  cancel-in-progress: false
+# No concurrency group: a queued run used to be cancelled by the next trigger, and GitHub
+# emailed Lucas about each cancel. Now an extra start waits for the running loop or exits as success.
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   loop:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Is a loop already running?
+        id: busy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Wait (up to 30 min) for any older Killzone run to finish, e.g. London handing over to NY.
+          # Runs line up oldest first; one still waiting after 30 min just exits as success.
+          for i in $(seq 1 31); do
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/killzone.yml/runs?per_page=20" \
+              --jq '[.workflow_runs[] | select((.status=="in_progress" or .status=="queued") and .id < ${{ github.run_id }})] | length')
+            if [ "$n" = "0" ]; then echo "no other loop running: starting"; exit 0; fi
+            echo "older loop still running ($n), waiting"; sleep 60
+          done
+          echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Another loop is already watching: nothing to do."
+      - if: steps.busy.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: steps.busy.outputs.skip != 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
-      - uses: actions/cache/restore@v4
+      - if: steps.busy.outputs.skip != 'true'
+        run: pip install -r requirements.txt
+      - if: steps.busy.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: state
           key: state-${{ github.run_id }}
           restore-keys: state-
-      - name: Watch the killzone
+      - if: steps.busy.outputs.skip != 'true'
+        name: Watch the killzone
         env:
           TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -38,7 +59,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           MODE: killzone
         run: python -m scanner.loop
-      - if: always()
+      - if: always() && steps.busy.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           path: state
