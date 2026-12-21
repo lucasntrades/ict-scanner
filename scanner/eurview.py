@@ -74,10 +74,11 @@ def main():
     print("\n=== 15-min FVGs last 2 days ===")
     for k, tt, lo, hi in fvgs(m15.tail(200), 25):
         print(f"  {k} {tt:%a %H:%M} {lo:.5f}-{hi:.5f}")
-    if SYM == "EURUSD":
-        g = twelvedata("GBPUSD", "5min", 300)
+    other = "GBPUSD" if SYM == "EURUSD" else "EURUSD"
+    if SYM in ("EURUSD", "GBPUSD"):
+        g = twelvedata(other, "5min", 300)
         g = g[g.index >= start]
-        print("\n=== GBPUSD today (SMT check) ===")
+        print(f"\n=== {other} today (SMT check) ===")
         for name, a, b in [("Asia", 2, 7), ("London 02-05", 9, 12), ("05-now", 12, 30)]:
             x = g[(g.index >= start + pd.Timedelta(hours=a)) & (g.index < start + pd.Timedelta(hours=b))]
             if len(x):
