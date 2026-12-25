@@ -272,6 +272,9 @@ def main(now: pd.Timestamp | None = None, st: dict | None = None):
     if now.day_of_week == 5 or (now.day_of_week == 4 and now.hour >= 17) or (now.day_of_week == 6 and now.hour < 17):
         print("market closed")
         return 0
+    if today[5:] in C.MARKET_HOLIDAYS:
+        print("market holiday: no trading today")
+        return 0
 
     frames, ctxs = {}, {}
     for sym in C.SYMBOLS:

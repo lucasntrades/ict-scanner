@@ -68,3 +68,6 @@ KILLZONE_LOOP = True            # True once killzone.yml runs a 3-minute loop th
 # Free phone alerts ("Jarvis calls you"): a Telegram voice call via CallMeBot reads the alert aloud.
 # Turned on only by the CALLMEBOT_USER GitHub secret (the repo is public: no usernames or phone numbers here).
 CALL_ON_SIGNAL = True  # ring on each new PAPER signal (S1-S4)
+
+# Trading dates (17:00 NY rollover) with no real market: thin holiday quotes made a fake S2 gold signal on 25 Dec 2026.
+MARKET_HOLIDAYS = ("12-25", "01-01")
